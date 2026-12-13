@@ -60,12 +60,6 @@ DEBUG = env_bool("DEBUG", False)
 
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "*")
 
-website_hostname = os.environ.get("WEBSITE_HOSTNAME")
-if website_hostname and website_hostname not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(website_hostname)
-if ".azurewebsites.net" not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(".azurewebsites.net")
-
 for vercel_env in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
     vercel_host = os.environ.get(vercel_env, "").strip()
     if vercel_host and vercel_host not in ALLOWED_HOSTS:
@@ -74,12 +68,6 @@ if ".vercel.app" not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(".vercel.app")
 
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "")
-if website_hostname:
-    azure_origin = f"https://{website_hostname}"
-    if azure_origin not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(azure_origin)
-if "https://*.azurewebsites.net" not in CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS.append("https://*.azurewebsites.net")
 
 for vercel_env in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
     vercel_host = os.environ.get(vercel_env, "").strip()
@@ -177,7 +165,11 @@ ASGI_APPLICATION = "AdminPilot.asgi.application"
 # policies are applied by hand-written RunPython migrations.
 import dj_database_url
 
-DATABASE_URL = env("DATABASE_URL", "")
+DATABASE_URL = (
+    env("DATABASE_URL_UNPOOLED", "")
+    or env("POSTGRES_URL_NON_POOLING", "")
+    or env("DATABASE_URL", "")
+)
 DB_CONN_MAX_AGE = int(env("DB_CONN_MAX_AGE", "0"))
 
 if DATABASE_URL:
