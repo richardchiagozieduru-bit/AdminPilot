@@ -11,7 +11,8 @@ mutation, through the service layer (billing/services.py).
 """
 
 import csv
-from decimal import Decimal
+import datetime
+from decimal import Decimal, InvalidOperation
 import logging
 
 from django.contrib import messages
@@ -20,6 +21,7 @@ from django.db import DatabaseError, models
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.generic import DetailView, FormView, ListView, TemplateView, View
 
 from academic.models import Class, ClassStatus, Session, Term
@@ -105,9 +107,9 @@ class FeeStructureListView(
             .filter(is_active=True)
             .select_related("klass", "session", "term")
         )
-        term_id = self.request.GET.get("term_id")
-        if term_id:
-            queryset = queryset.filter(term_id=term_id)
+        term_id = (self.request.GET.get("term_id") or "").strip()
+        if term_id and term_id.isdigit():
+            queryset = queryset.filter(term_id=int(term_id))
         return queryset
 
     def get_context_data(self, **kwargs):
@@ -115,9 +117,9 @@ class FeeStructureListView(
         from academic.models import Term
 
         context["can_manage"] = self.can_manage()
-        context["terms"] = Term.objects.all().order_by(
-            "session__start_date", "start_date"
-        )
+        context["terms"] = Term.objects.filter(
+            institution_id=self.request.institution_id
+        ).order_by("session__start_date", "start_date")
         context["selected_term_id"] = self.request.GET.get("term_id", "")
         context["packages_count"] = MasterFeePackage.objects.filter(
             institution_id=self.request.institution_id, is_active=True
@@ -154,8 +156,17 @@ class FeeStructureCreateView(RoleRequiredMixin, TemplateView):
     module_action = "manage"
 
     def get_form_and_formset(self, data=None):
+        initial = {}
+        if data is None:
+            klass_id = (self.request.GET.get("klass_id") or "").strip()
+            if klass_id.isdigit():
+                klass_obj = Class.objects.filter(
+                    institution_id=self.request.institution_id, pk=int(klass_id)
+                ).first()
+                if klass_obj:
+                    initial["klass"] = klass_obj
         form = FeeStructureForm(
-            data, institution_id=self.request.institution_id
+            data, institution_id=self.request.institution_id, initial=initial
         )
         formset = FeeStructureItemFormSet(data, prefix="items")
         return form, formset
@@ -521,9 +532,11 @@ class MasterPackageListView(RoleRequiredMixin, TenantScopedQuerysetMixin, ListVi
         context = super().get_context_data(**kwargs)
         context["can_manage"] = self.can_manage()
         context["active_tab"] = "packages"
-        context["structures_count"] = FeeStructure.objects.filter(
+        structures_count = FeeStructure.objects.filter(
             institution_id=self.request.institution_id, is_active=True
         ).count()
+        context["structures_count"] = structures_count
+        context["class_structures_count"] = structures_count
         return context
 
 
@@ -916,11 +929,11 @@ class StudentFeePackageCustomizeView(RoleRequiredMixin, TemplateView):
                 Student.objects.filter(institution_id=request.institution_id),
                 pk=student_id,
             )
-            structure_id = request.GET.get("structure_id")
-            if structure_id:
+            structure_id = (request.GET.get("structure_id") or "").strip()
+            if structure_id and structure_id.isdigit():
                 self.fee_structure = get_object_or_404(
                     FeeStructure.objects.filter(institution_id=request.institution_id),
-                    pk=structure_id,
+                    pk=int(structure_id),
                 )
             else:
                 from students.views import current_enrollment
@@ -969,6 +982,12 @@ class StudentFeePackageCustomizeView(RoleRequiredMixin, TemplateView):
 
         context["items"] = self.assignment.items.all().order_by("id")
         next_url = self.request.POST.get("next") or self.request.GET.get("next") or ""
+        if next_url and not url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={self.request.get_host()},
+            require_https=self.request.is_secure(),
+        ):
+            next_url = ""
         context["next_url"] = next_url
         return context
 
@@ -980,62 +999,66 @@ class StudentFeePackageCustomizeView(RoleRequiredMixin, TemplateView):
 
         items_data = []
         item_ids = request.POST.getlist("item_id")
-        for i_id in item_ids:
-            name = request.POST.get(f"item_name_{i_id}", "").strip()
-            orig_amount_val = request.POST.get(f"item_orig_amount_{i_id}", "0.00")
-            orig_amount = Decimal(orig_amount_val) if orig_amount_val else Decimal("0.00")
-            is_mandatory = request.POST.get(f"item_is_mandatory_{i_id}") == "1"
-            is_included = request.POST.get(f"item_is_included_{i_id}") == "1"
-            adj_type = request.POST.get(f"item_adj_type_{i_id}", "standard")
-            discount_val = request.POST.get(f"item_discount_{i_id}", "0.00")
-            discount = Decimal(discount_val) if discount_val else Decimal("0.00")
-            notes = request.POST.get(f"item_notes_{i_id}", "").strip()
-            fsi_id = request.POST.get(f"item_fsi_id_{i_id}")
+        try:
+            for i_id in item_ids:
+                name = request.POST.get(f"item_name_{i_id}", "").strip()
+                orig_amount_val = (request.POST.get(f"item_orig_amount_{i_id}", "0.00") or "").strip()
+                orig_amount = Decimal(orig_amount_val) if orig_amount_val else Decimal("0.00")
+                is_mandatory = request.POST.get(f"item_is_mandatory_{i_id}") == "1"
+                is_included = request.POST.get(f"item_is_included_{i_id}") == "1"
+                adj_type = request.POST.get(f"item_adj_type_{i_id}", "standard")
+                discount_val = (request.POST.get(f"item_discount_{i_id}", "0.00") or "").strip()
+                discount = Decimal(discount_val) if discount_val else Decimal("0.00")
+                notes = request.POST.get(f"item_notes_{i_id}", "").strip()
+                fsi_id = request.POST.get(f"item_fsi_id_{i_id}")
 
-            if not is_included:
-                amount = Decimal("0.00")
-            elif adj_type in ("discount", "exemption"):
-                amount = max(Decimal("0.00"), orig_amount - discount)
-            else:
-                amount_val = request.POST.get(f"item_amount_{i_id}", str(orig_amount))
-                amount = Decimal(amount_val) if amount_val else orig_amount
+                if not is_included:
+                    amount = Decimal("0.00")
+                elif adj_type in ("discount", "exemption"):
+                    amount = max(Decimal("0.00"), orig_amount - discount)
+                else:
+                    amount_val = (request.POST.get(f"item_amount_{i_id}", str(orig_amount)) or "").strip()
+                    amount = Decimal(amount_val) if amount_val else orig_amount
 
-            items_data.append({
-                "name": name,
-                "amount": amount,
-                "original_amount": orig_amount,
-                "is_mandatory": is_mandatory,
-                "is_included": is_included,
-                "adjustment_type": adj_type,
-                "discount_amount": discount,
-                "notes": notes,
-                "fee_structure_item_id": int(fsi_id) if fsi_id and fsi_id.isdigit() else None,
-            })
+                items_data.append({
+                    "name": name,
+                    "amount": amount,
+                    "original_amount": orig_amount,
+                    "is_mandatory": is_mandatory,
+                    "is_included": is_included,
+                    "adjustment_type": adj_type,
+                    "discount_amount": discount,
+                    "notes": notes,
+                    "fee_structure_item_id": int(fsi_id) if fsi_id and fsi_id.isdigit() else None,
+                })
 
-        # Process additional custom items
-        extra_names = request.POST.getlist("extra_name[]")
-        extra_amounts = request.POST.getlist("extra_amount[]")
-        extra_notes = request.POST.getlist("extra_notes[]")
+            # Process additional custom items
+            extra_names = request.POST.getlist("extra_name[]")
+            extra_amounts = request.POST.getlist("extra_amount[]")
+            extra_notes = request.POST.getlist("extra_notes[]")
 
-        for idx, e_name in enumerate(extra_names):
-            e_name = e_name.strip()
-            if not e_name:
-                continue
-            e_amt_str = extra_amounts[idx] if idx < len(extra_amounts) else "0.00"
-            e_amt = Decimal(e_amt_str) if e_amt_str else Decimal("0.00")
-            e_note = extra_notes[idx] if idx < len(extra_notes) else ""
+            for idx, e_name in enumerate(extra_names):
+                e_name = e_name.strip()
+                if not e_name:
+                    continue
+                e_amt_str = (extra_amounts[idx] if idx < len(extra_amounts) else "0.00") or ""
+                e_amt = Decimal(e_amt_str.strip()) if e_amt_str.strip() else Decimal("0.00")
+                e_note = extra_notes[idx] if idx < len(extra_notes) else ""
 
-            items_data.append({
-                "name": e_name,
-                "amount": e_amt,
-                "original_amount": e_amt,
-                "is_mandatory": True,
-                "is_included": True,
-                "adjustment_type": "additional",
-                "discount_amount": Decimal("0.00"),
-                "notes": e_note,
-                "fee_structure_item_id": None,
-            })
+                items_data.append({
+                    "name": e_name,
+                    "amount": e_amt,
+                    "original_amount": e_amt,
+                    "is_mandatory": True,
+                    "is_included": True,
+                    "adjustment_type": "additional",
+                    "discount_amount": Decimal("0.00"),
+                    "notes": e_note,
+                    "fee_structure_item_id": None,
+                })
+        except (InvalidOperation, ValueError):
+            messages.error(request, "Please enter valid numeric amounts for all fee items.")
+            return self.render_to_response(self.get_context_data())
 
         try:
             customize_student_fee_package(
@@ -1050,7 +1073,11 @@ class StudentFeePackageCustomizeView(RoleRequiredMixin, TemplateView):
                 f"Fee package customized for {self.student.full_name}. New package total: ₦{self.assignment.amount_due}.",
             )
             next_url = request.POST.get("next") or request.GET.get("next")
-            if next_url and next_url.startswith("/"):
+            if next_url and url_has_allowed_host_and_scheme(
+                next_url,
+                allowed_hosts={request.get_host()},
+                require_https=request.is_secure(),
+            ):
                 return redirect(next_url)
             return redirect("students:payments", pk=self.student.pk)
         except ValidationError as e:
@@ -1067,15 +1094,29 @@ class StudentCreditApplyView(RoleRequiredMixin, View):
 
     module = "payments"
     module_action = "manage"
+    is_assignment_route = False
 
     def post(self, request, pk=None, student_id=None, *args, **kwargs):
         from students.models import Student
-        s_id = student_id or pk or kwargs.get("student_id") or kwargs.get("pk")
-        student = get_object_or_404(
-            Student.objects.filter(institution_id=request.institution_id),
-            pk=s_id,
-        )
-        form = ApplyCreditForm(request.POST, student=student, institution_id=request.institution_id)
+        post_data = request.POST
+        if self.is_assignment_route and pk is not None and not student_id:
+            assignment_obj = get_object_or_404(
+                StudentFeeAssignment.objects.filter(
+                    institution_id=request.institution_id
+                ).select_related("student"),
+                pk=pk,
+            )
+            student = assignment_obj.student
+            if not request.POST.get("assignment"):
+                post_data = request.POST.copy()
+                post_data["assignment"] = str(assignment_obj.pk)
+        else:
+            s_id = student_id or pk or kwargs.get("student_id") or kwargs.get("pk")
+            student = get_object_or_404(
+                Student.objects.filter(institution_id=request.institution_id),
+                pk=s_id,
+            )
+        form = ApplyCreditForm(post_data, student=student, institution_id=request.institution_id)
         if form.is_valid():
             try:
                 credit_tx, payment, receipt = apply_student_credit(
@@ -1101,7 +1142,11 @@ class StudentCreditApplyView(RoleRequiredMixin, View):
             messages.error(request, f"Credit application error: {first_err}")
 
         next_url = request.POST.get("next") or request.GET.get("next")
-        if next_url:
+        if next_url and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
             return redirect(next_url)
         return redirect("students:payments", pk=student.pk)
 
@@ -1121,21 +1166,31 @@ def filter_payments_queryset(queryset, get_params):
     q = get_params.get("q", "").strip()
 
     if date_from:
-        queryset = queryset.filter(payment_date__gte=date_from)
+        try:
+            queryset = queryset.filter(
+                payment_date__gte=datetime.date.fromisoformat(date_from.strip())
+            )
+        except ValueError:
+            pass
     if date_to:
-        queryset = queryset.filter(payment_date__lte=date_to)
+        try:
+            queryset = queryset.filter(
+                payment_date__lte=datetime.date.fromisoformat(date_to.strip())
+            )
+        except ValueError:
+            pass
     if method:
         queryset = queryset.filter(method=method)
     if status:
         queryset = queryset.filter(status=status)
-    if class_id:
-        queryset = queryset.filter(assignment__fee_structure__klass_id=class_id)
-    if session_id:
-        queryset = queryset.filter(assignment__fee_structure__session_id=session_id)
-    if term_id:
-        queryset = queryset.filter(assignment__fee_structure__term_id=term_id)
-    if fee_structure_id:
-        queryset = queryset.filter(assignment__fee_structure_id=fee_structure_id)
+    if class_id and class_id.strip().isdigit():
+        queryset = queryset.filter(assignment__fee_structure__klass_id=int(class_id.strip()))
+    if session_id and session_id.strip().isdigit():
+        queryset = queryset.filter(assignment__fee_structure__session_id=int(session_id.strip()))
+    if term_id and term_id.strip().isdigit():
+        queryset = queryset.filter(assignment__fee_structure__term_id=int(term_id.strip()))
+    if fee_structure_id and fee_structure_id.strip().isdigit():
+        queryset = queryset.filter(assignment__fee_structure_id=int(fee_structure_id.strip()))
     if q:
         queryset = queryset.filter(
             Q(assignment__student__first_name__icontains=q)
@@ -1201,11 +1256,13 @@ class PaymentListView(
         context["selected_fee_structure_id"] = self.request.GET.get("fee_structure_id", "")
         context["selected_q"] = self.request.GET.get("q", "")
 
-        # Summary of filtered payments
+        # Summary of filtered payments (exclude pure credit redemptions from cash total_collected)
         filtered_qs = self.get_queryset()
         active_filtered = filtered_qs.filter(status=PaymentStatus.ACTIVE)
         context["total_collected"] = (
-            active_filtered.order_by().aggregate(total=models.Sum("amount"))["total"]
+            active_filtered.exclude(method=PaymentMethod.CREDIT)
+            .order_by()
+            .aggregate(total=models.Sum("amount"))["total"]
             or Decimal("0.00")
         )
         context["total_payments_count"] = filtered_qs.count()
@@ -1295,21 +1352,21 @@ class PaymentCreateView(RoleRequiredMixin, BillingFormKwargsMixin, FormView):
 
     def get_initial(self):
         initial = super().get_initial()
-        assignment_id = self.request.GET.get("assignment_id")
-        student_id = self.request.GET.get("student_id")
-        if assignment_id:
+        assignment_id = (self.request.GET.get("assignment_id") or "").strip()
+        student_id = (self.request.GET.get("student_id") or "").strip()
+        if assignment_id and assignment_id.isdigit():
             try:
                 assignment = StudentFeeAssignment.objects.select_related("fee_structure").get(
-                    pk=assignment_id,
+                    pk=int(assignment_id),
                     institution_id=self.request.institution_id,
                 )
                 initial["assignment"] = assignment
             except StudentFeeAssignment.DoesNotExist:
                 pass
-        elif student_id:
+        elif student_id and student_id.isdigit():
             assignment = (
                 StudentFeeAssignment.objects.filter(
-                    student_id=student_id,
+                    student_id=int(student_id),
                     institution_id=self.request.institution_id,
                 )
                 .select_related("fee_structure")
@@ -1382,14 +1439,22 @@ class PaymentCreateView(RoleRequiredMixin, BillingFormKwargsMixin, FormView):
             .values("payment__assignment_id", "fee_item_id", "student_fee_item_id")
             .annotate(total_paid=models.Sum("amount"))
         )
-        alloc_map = {}
+        fee_alloc_map = {}
+        student_alloc_map = {}
+        deposit_alloc_map = {}
         for r in allocations_qs:
             aid = r["payment__assignment_id"]
-            fid = r["student_fee_item_id"] or r["fee_item_id"]
-            if fid:
-                if aid not in alloc_map:
-                    alloc_map[aid] = {}
-                alloc_map[aid][fid] = alloc_map[aid].get(fid, Decimal("0.00")) + (r["total_paid"] or Decimal("0.00"))
+            amt = r["total_paid"] or Decimal("0.00")
+            if r["student_fee_item_id"]:
+                student_alloc_map.setdefault(aid, {})[r["student_fee_item_id"]] = (
+                    student_alloc_map.get(aid, {}).get(r["student_fee_item_id"], Decimal("0.00")) + amt
+                )
+            elif r["fee_item_id"]:
+                fee_alloc_map.setdefault(aid, {})[r["fee_item_id"]] = (
+                    fee_alloc_map.get(aid, {}).get(r["fee_item_id"], Decimal("0.00")) + amt
+                )
+            else:
+                deposit_alloc_map[aid] = deposit_alloc_map.get(aid, Decimal("0.00")) + amt
 
         # 3. Bulk fetch active payments sum & credit transactions per assignment in 1 query
         payments_qs = (
@@ -1400,14 +1465,21 @@ class PaymentCreateView(RoleRequiredMixin, BillingFormKwargsMixin, FormView):
             .order_by()
             .values("assignment_id")
             .annotate(
-                total_paid=models.Sum("amount"),
+                total_amount=models.Sum("amount"),
+                total_credit=models.Sum("credit_applied"),
                 credited_back=models.Sum("credit_transactions__amount"),
             )
         )
-        payments_map = {
-            r["assignment_id"]: (r["total_paid"] or Decimal("0.00")) - (r["credited_back"] or Decimal("0.00"))
-            for r in payments_qs
-        }
+        payments_map = {}
+        credited_back_map = {}
+        for r in payments_qs:
+            cb = r["credited_back"] or Decimal("0.00")
+            credited_back_map[r["assignment_id"]] = cb
+            payments_map[r["assignment_id"]] = (
+                (r["total_amount"] or Decimal("0.00"))
+                + (r["total_credit"] or Decimal("0.00"))
+                - cb
+            )
 
         # 4. Bulk fetch applied credits per assignment in 1 query
         credits_qs = (
@@ -1418,26 +1490,30 @@ class PaymentCreateView(RoleRequiredMixin, BillingFormKwargsMixin, FormView):
             .values("applied_to_assignment_id")
             .annotate(total_credit=models.Sum("amount"))
         )
-        credits_map = {
-            r["applied_to_assignment_id"]: abs(r["total_credit"] or Decimal("0.00"))
-            for r in credits_qs
-        }
+        credits_map = {}
+        for r in credits_qs:
+            raw_ct = r["total_credit"] or Decimal("0.00")
+            credits_map[r["applied_to_assignment_id"]] = (
+                abs(raw_ct) if raw_ct < Decimal("0.00") else Decimal("0.00")
+            )
 
-        # 4b. Bulk fetch credit payments per assignment in 1 query
-        credit_pmts_qs = (
+        # 4b. Bulk fetch credit used in active payments per assignment in 1 query
+        credit_pmts_map = {}
+        for p_row in (
             Payment.objects.filter(
                 institution_id=self.request.institution_id,
                 status=PaymentStatus.ACTIVE,
-                method=PaymentMethod.CREDIT,
             )
-            .order_by()
-            .values("assignment_id")
-            .annotate(total=models.Sum("amount"))
-        )
-        credit_pmts_map = {
-            r["assignment_id"]: (r["total"] or Decimal("0.00"))
-            for r in credit_pmts_qs
-        }
+            .filter(Q(method=PaymentMethod.CREDIT) | Q(credit_applied__gt=Decimal("0.00")))
+            .values("assignment_id", "method", "amount", "credit_applied")
+        ):
+            aid = p_row["assignment_id"]
+            c_used = (
+                p_row["credit_applied"]
+                if (p_row["credit_applied"] and p_row["credit_applied"] > Decimal("0.00"))
+                else (p_row["amount"] if p_row["method"] == PaymentMethod.CREDIT else Decimal("0.00"))
+            )
+            credit_pmts_map[aid] = credit_pmts_map.get(aid, Decimal("0.00")) + (c_used or Decimal("0.00"))
 
         # 5. Fetch all assignments with student, fee structure, and prefetched items
         assignments = (
@@ -1464,41 +1540,65 @@ class PaymentCreateView(RoleRequiredMixin, BillingFormKwargsMixin, FormView):
             raw_outstanding = a.amount_due - total_active_paid
             outstanding = max(Decimal("0.00"), raw_outstanding)
 
-            paid_item_map = alloc_map.get(a.pk, {})
-            total_allocated = sum(paid_item_map.values(), Decimal("0.00"))
-            unallocated_paid = max(Decimal("0.00"), total_active_paid - total_allocated)
-            remaining_unallocated = unallocated_paid
-
+            custom_items = list(a.items.all())
+            has_custom_items = any(
+                ci.adjustment_type != "standard"
+                or not ci.is_included
+                or (ci.discount_amount and ci.discount_amount > Decimal("0.00"))
+                for ci in custom_items
+            )
             # If unadjusted and items count or amounts diverge, self-heal
-            if not a.adjustment_reason and (
+            if not a.adjustment_reason and not has_custom_items and (
                 a.amount_due != a.fee_structure.total_amount
-                or a.items.count() != a.fee_structure.items.count()
+                or len(custom_items) != a.fee_structure.items.count()
             ):
                 from .services import sync_student_fee_items
                 sync_student_fee_items(a)
                 a.refresh_from_db(fields=["amount_due"])
+                custom_items = list(StudentFeeItem.objects.filter(assignment=a))
                 raw_outstanding = a.amount_due - total_active_paid
                 outstanding = max(Decimal("0.00"), raw_outstanding)
 
+            paid_fee_map = fee_alloc_map.get(a.pk, {})
+            paid_student_map = student_alloc_map.get(a.pk, {})
+            deposit_allocated = deposit_alloc_map.get(a.pk, Decimal("0.00"))
+            credited_back = credited_back_map.get(a.pk, Decimal("0.00"))
+            item_allocated = sum(paid_fee_map.values(), Decimal("0.00")) + sum(
+                paid_student_map.values(), Decimal("0.00")
+            )
+            uncredited_deposit = max(Decimal("0.00"), deposit_allocated - credited_back)
+            unallocated_paid = max(
+                Decimal("0.00"), total_active_paid - (item_allocated + uncredited_deposit)
+            )
+            remaining_unallocated = unallocated_paid
+
             items_breakdown = []
-            # If student-specific customized items exist, use them; otherwise use fee structure items
-            custom_items = list(a.items.all())
             if custom_items:
                 item_list = [
-                    (s_item.fee_structure_item_id or s_item.pk, s_item.name, s_item.amount, s_item.is_included)
+                    (s_item.fee_structure_item_id or s_item.pk, s_item.name, s_item.amount, s_item.is_included, s_item)
                     for s_item in custom_items
                 ]
             else:
                 item_list = [
-                    (item.pk, item.name, item.amount, True)
+                    (item.pk, item.name, item.amount, True, item)
                     for item in a.fee_structure.items.all()
                 ]
 
-            for item_key, item_name, billed, is_included in item_list:
+            for item_key, item_name, billed, is_included, raw_item in item_list:
                 if not is_included:
                     continue
 
-                direct_paid = paid_item_map.get(item_key, Decimal("0.00"))
+                if isinstance(raw_item, StudentFeeItem):
+                    if raw_item.fee_structure_item_id:
+                        direct_paid = (
+                            paid_fee_map.get(raw_item.fee_structure_item_id, Decimal("0.00"))
+                            + paid_student_map.get(raw_item.pk, Decimal("0.00"))
+                        )
+                    else:
+                        direct_paid = paid_student_map.get(raw_item.pk, Decimal("0.00"))
+                else:
+                    direct_paid = paid_fee_map.get(raw_item.pk, Decimal("0.00"))
+
                 fallback_applied = Decimal("0.00")
                 if remaining_unallocated > 0:
                     needed = max(Decimal("0.00"), billed - direct_paid)
@@ -1507,7 +1607,9 @@ class PaymentCreateView(RoleRequiredMixin, BillingFormKwargsMixin, FormView):
                 total_item_paid = direct_paid + fallback_applied
                 remaining = max(Decimal("0.00"), billed - total_item_paid)
 
-                if total_item_paid >= billed and billed > 0:
+                if billed == Decimal("0.00"):
+                    status = "exempted"
+                elif total_item_paid >= billed:
                     status = "paid"
                 elif total_item_paid > 0:
                     status = "partial"
@@ -1704,6 +1806,9 @@ class StudentCreditView(RoleRequiredMixin, TemplateView):
 
         context["transactions"] = (
             CreditTransaction.unscoped.filter(
+                institution_id=self.request.institution_id,
+            )
+            .filter(
                 Q(source_payment__assignment__student=student)
                 | Q(applied_to_assignment__student=student)
             )

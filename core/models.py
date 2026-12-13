@@ -187,4 +187,5 @@ class AuditLog(TenantScopedModel):
         ]
 
     def __str__(self):
-        return f"{self.created_at:%Y-%m-%d %H:%M} {self.action}"
+        ts = f"{self.created_at:%Y-%m-%d %H:%M}" if self.created_at else "unsaved"
+        return f"{ts} {self.action}"

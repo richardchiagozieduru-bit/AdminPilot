@@ -227,7 +227,7 @@ class RegistrationToDashboardJourneyTests(TestCase):
         self.assertEqual(response.context["class_count"], 3)
         self.assertEqual(response.context["student_count"], 0)
         self.assertEqual(response.context["current_term"], term)
-        self.assertContains(response, "Active classes")
+        self.assertContains(response, "Active Classes")
         self.assertNotContains(response, "No current term set")
 
         # And the classes are where the rest of the product will look for them.
@@ -376,7 +376,7 @@ class DashboardTests(ApprovedSchoolTestCase):
         self.assertEqual(bursar_response.status_code, 200)
         self.assertIsNone(bursar_response.context.get("student_count"))
         self.assertIsNone(bursar_response.context.get("class_count"))
-        self.assertNotContains(bursar_response, "Active classes")
+        self.assertNotContains(bursar_response, "Active Classes")
 
     def test_a_bursar_is_not_redirected_into_setup(self):
         """The redirect is the Owner's, because only an Owner can act on it.
@@ -400,14 +400,45 @@ class DashboardTests(ApprovedSchoolTestCase):
         self.assertIsNone(response.context["current_term"])
         self.assertContains(response, "No current term")
 
-    def test_financial_widgets_are_absent_until_billing_ships(self):
-        """Not zeros. A zero would read as a school that has collected nothing."""
-        self.configure_school()
-        self.sign_in_owner()
+    def test_financial_widgets_render_live_data_and_overdue_excludes_paid(self):
+        """Billing widgets render when enabled, and Action Required counts only unpaid overdue fees."""
+        import datetime
+        from decimal import Decimal
+        from django.utils import timezone
+        from billing.models import PaymentMethod, StudentFeeAssignment
+        from billing.services import create_fee_structure, record_payment
 
+        session, term, classes = self.configure_school()
+        student = self.enroll_a_student(classes[0], session, term)
+        with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            structure = create_fee_structure(
+                institution_id=self.institution.pk,
+                name="Dashboard Fee",
+                klass=classes[0],
+                session=session,
+                term=term,
+                items=[{"name": "Tuition", "amount": Decimal("10000.00")}],
+                actor=owner,
+            )
+            assignment = StudentFeeAssignment.objects.get(
+                student=student, fee_structure=structure
+            )
+            old_ts = timezone.now() - datetime.timedelta(days=45)
+            StudentFeeAssignment.unscoped.filter(pk=assignment.pk).update(created_at=old_ts)
+            record_payment(
+                assignment=assignment,
+                amount=Decimal("10000.00"),
+                payment_date=datetime.date.today(),
+                method=PaymentMethod.CASH,
+                actor=owner,
+            )
+
+        self.sign_in_owner()
         response = self.client.get(reverse("core:dashboard"))
-        self.assertFalse(response.context["financials_available"])
-        self.assertNotContains(response, "Collected this term")
+        self.assertTrue(response.context["financials_available"])
+        self.assertContains(response, "Collected (This Term)")
+        self.assertEqual(response.context["action_required_count"], 0)
 
     def test_greeting_uses_the_institution_timezone(self):
         self.configure_school()

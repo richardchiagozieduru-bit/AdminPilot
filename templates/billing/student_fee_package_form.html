@@ -100,6 +100,7 @@ Allows setting mandatory/optional items, discounts, scholarships, exemptions, an
                     <option value="standard" {% if item.adjustment_type == 'standard' %}selected{% endif %}>Standard (Full)</option>
                     <option value="discount" {% if item.adjustment_type == 'discount' %}selected{% endif %}>Discount / Concession</option>
                     <option value="exemption" {% if item.adjustment_type == 'exemption' %}selected{% endif %}>Exemption / Full Waiver</option>
+                    <option value="additional" {% if item.adjustment_type == 'additional' %}selected{% endif %}>Additional</option>
                   </select>
                 </td>
                 <td style="text-align:right; vertical-align:middle;">

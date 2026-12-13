@@ -37,8 +37,8 @@ if website_hostname:
 # No real email backend in V1 (docs/06_CR_Process.md CR-003).
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
-# Log the SQL Server session-context calls and RLS-filtered queries while the
-# isolation guarantee is being built and verified (Phase 1).
+# Log PostgreSQL session-context calls and RLS-filtered queries while the
+# isolation guarantee is verified.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

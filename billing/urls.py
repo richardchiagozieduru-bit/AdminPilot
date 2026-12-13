@@ -108,7 +108,7 @@ urlpatterns = [
     ),
     path(
         "fee-assignments/<int:pk>/apply-credit/",
-        views.StudentCreditApplyView.as_view(),
+        views.StudentCreditApplyView.as_view(is_assignment_route=True),
         name="fee_assignment_apply_credit",
     ),
     # Payments

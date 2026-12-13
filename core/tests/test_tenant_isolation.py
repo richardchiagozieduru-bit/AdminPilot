@@ -25,9 +25,14 @@ from students.models import Student
 
 
 def session_context_institution():
-    """Read back what SESSION_CONTEXT currently holds, as the DB sees it."""
+    """Read back what session context currently holds, as the DB sees it."""
     with connection.cursor() as cursor:
-        cursor.execute("SELECT CAST(SESSION_CONTEXT(N'institution_id') AS INT)")
+        if connection.vendor == "postgresql":
+            cursor.execute(
+                "SELECT NULLIF(current_setting('app.institution_id', true), '')::bigint"
+            )
+        else:
+            cursor.execute("SELECT CAST(SESSION_CONTEXT(N'institution_id') AS INT)")
         return cursor.fetchone()[0]
 
 
@@ -72,15 +77,37 @@ class TenantIsolationTests(TestCase):
     def test_rls_is_active(self):
         """Guard test: everything below is vacuous if the policy is missing."""
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT is_enabled FROM sys.security_policies "
-                "WHERE name = 'TenantIsolationPolicy'"
-            )
-            row = cursor.fetchone()
-        self.assertIsNotNone(
-            row, "TenantIsolationPolicy does not exist — RLS migration not applied."
-        )
-        self.assertTrue(row[0], "TenantIsolationPolicy exists but is disabled.")
+            if connection.vendor == "postgresql":
+                for table in ("students", "users"):
+                    cursor.execute(
+                        "SELECT c.relrowsecurity, c.relforcerowsecurity "
+                        "FROM pg_class c "
+                        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE n.nspname = 'public' AND c.relname = %s",
+                        [table],
+                    )
+                    row = cursor.fetchone()
+                    self.assertIsNotNone(row, f"Table {table} missing.")
+                    self.assertTrue(row[0], f"RLS not enabled on {table}.")
+                    self.assertTrue(row[1], f"FORCE RLS not enabled on {table}.")
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM pg_policies "
+                        "WHERE schemaname = 'public' AND tablename = %s",
+                        [table],
+                    )
+                    self.assertGreater(
+                        cursor.fetchone()[0], 0, f"No pg_policies found on {table}."
+                    )
+            else:
+                cursor.execute(
+                    "SELECT is_enabled FROM sys.security_policies "
+                    "WHERE name = 'TenantIsolationPolicy'"
+                )
+                row = cursor.fetchone()
+                self.assertIsNotNone(
+                    row, "TenantIsolationPolicy does not exist — RLS migration not applied."
+                )
+                self.assertTrue(row[0], "TenantIsolationPolicy exists but is disabled.")
 
     def test_1_cross_tenant_read_blocked(self):
         """Checklist 1 — A's session sees zero of B's rows."""
@@ -244,27 +271,49 @@ class TenantIsolationTests(TestCase):
         a model-level assertion would pass even if a migration added the column.
         """
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) FROM sys.columns "
-                "WHERE object_id = OBJECT_ID('dbo.platform_users') "
-                "AND name = 'institution_id'"
-            )
-            self.assertEqual(
-                cursor.fetchone()[0],
-                0,
-                "platform_users has an institution_id column — Super Admin is "
-                "no longer structurally outside tenancy.",
-            )
+            if connection.vendor == "postgresql":
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.columns "
+                    "WHERE table_schema = 'public' "
+                    "AND table_name = 'platform_users' "
+                    "AND column_name = 'institution_id'"
+                )
+                self.assertEqual(
+                    cursor.fetchone()[0],
+                    0,
+                    "platform_users has an institution_id column — Super Admin is "
+                    "no longer structurally outside tenancy.",
+                )
 
-            cursor.execute(
-                "SELECT COUNT(*) FROM sys.security_predicates p "
-                "JOIN sys.security_policies s ON s.object_id = p.object_id "
-                "WHERE s.name = 'TenantIsolationPolicy' "
-                "AND p.target_object_id = OBJECT_ID('dbo.platform_users')"
-            )
-            self.assertEqual(
-                cursor.fetchone()[0], 0, "platform_users is under the tenant policy."
-            )
+                cursor.execute(
+                    "SELECT COUNT(*) FROM pg_policies "
+                    "WHERE schemaname = 'public' AND tablename = 'platform_users'"
+                )
+                self.assertEqual(
+                    cursor.fetchone()[0], 0, "platform_users is under a tenant policy."
+                )
+            else:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sys.columns "
+                    "WHERE object_id = OBJECT_ID('dbo.platform_users') "
+                    "AND name = 'institution_id'"
+                )
+                self.assertEqual(
+                    cursor.fetchone()[0],
+                    0,
+                    "platform_users has an institution_id column — Super Admin is "
+                    "no longer structurally outside tenancy.",
+                )
+
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sys.security_predicates p "
+                    "JOIN sys.security_policies s ON s.object_id = p.object_id "
+                    "WHERE s.name = 'TenantIsolationPolicy' "
+                    "AND p.target_object_id = OBJECT_ID('dbo.platform_users')"
+                )
+                self.assertEqual(
+                    cursor.fetchone()[0], 0, "platform_users is under the tenant policy."
+                )
 
     def test_6_institution_status_gates_sign_in(self):
         """Checklist 6 — a pending/rejected institution's Owner cannot sign in,
@@ -304,6 +353,75 @@ class TenantIsolationTests(TestCase):
                 "Owner of an approved institution cannot sign in — gate is "
                 "inverted or always-false.",
             )
+
+    def test_7_rls_predicates_cover_billing_items_and_attendance_deletes(self):
+        """Billing item/package tables and attendance delete operations have active RLS predicates."""
+        tables = [
+            "master_fee_packages",
+            "master_fee_package_items",
+            "student_fee_items",
+            "payment_item_allocations",
+            "class_attendance_registers",
+            "attendance_records",
+        ]
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                for table in tables:
+                    cursor.execute(
+                        "SELECT c.relrowsecurity, c.relforcerowsecurity "
+                        "FROM pg_class c "
+                        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE n.nspname = 'public' AND c.relname = %s",
+                        [table],
+                    )
+                    row = cursor.fetchone()
+                    self.assertIsNotNone(row, f"Table {table} missing.")
+                    self.assertTrue(row[0], f"RLS not enabled on {table}.")
+                    self.assertTrue(row[1], f"FORCE RLS not enabled on {table}.")
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM pg_policies "
+                        "WHERE schemaname = 'public' AND tablename = %s AND cmd = 'ALL'",
+                        [table],
+                    )
+                    self.assertEqual(
+                        cursor.fetchone()[0],
+                        1,
+                        f"{table} is missing PostgreSQL FOR ALL RLS policy.",
+                    )
+            return
+
+        if connection.vendor != "microsoft":
+            self.skipTest("SQL Server RLS predicates only apply on MSSQL.")
+
+        expected_tables = [f"dbo.{t}" for t in tables]
+        with connection.cursor() as cursor:
+            for table in expected_tables:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sys.security_predicates p "
+                    "JOIN sys.security_policies s ON s.object_id = p.object_id "
+                    "WHERE s.name = 'TenantIsolationPolicy' "
+                    "AND p.target_object_id = OBJECT_ID(%s)",
+                    [table],
+                )
+                count = cursor.fetchone()[0]
+                self.assertEqual(
+                    count,
+                    4,
+                    f"{table} should have FILTER + AFTER INSERT + AFTER UPDATE + BEFORE DELETE RLS predicates (found {count}).",
+                )
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sys.security_predicates p "
+                    "JOIN sys.security_policies s ON s.object_id = p.object_id "
+                    "WHERE s.name = 'TenantIsolationPolicy' "
+                    "AND p.target_object_id = OBJECT_ID(%s) "
+                    "AND p.operation_desc = 'BEFORE DELETE'",
+                    [table],
+                )
+                self.assertEqual(
+                    cursor.fetchone()[0],
+                    1,
+                    f"{table} is missing BEFORE DELETE RLS block predicate.",
+                )
 
 
 class TenantManagerTests(TestCase):

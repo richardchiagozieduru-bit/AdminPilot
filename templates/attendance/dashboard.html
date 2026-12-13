@@ -74,14 +74,33 @@
   .att-card__bar-fill { height: 100%; border-radius: 3px; transition: width 0.3s ease; }
   .att-card__bar-fill--green { background: #16a34a; }
   .att-card__bar-fill--amber { background: #d97706; }
+
+  @media (max-width: 640px) {
+    .att-hero { flex-direction: column; align-items: stretch; margin-bottom: 1.25rem; }
+    .att-hero form { width: 100%; justify-content: space-between; }
+    #att_date_picker { flex: 1; min-height: 42px; font-size: 16px; }
+    .att-hero__title { font-size: 1.35rem; }
+    .att-stats { flex-direction: column; gap: 0.75rem; margin-bottom: 1.25rem; }
+    .att-stat { min-width: 0; padding: 1rem 1.15rem; }
+    .att-stat__value { font-size: 1.4rem; }
+    .att-spotlight { padding: 1.25rem; flex-direction: column; align-items: stretch; }
+    .att-spotlight__btn { text-align: center; }
+    .att-grid { grid-template-columns: 1fr; }
+  }
 </style>
 
 <!-- Hero -->
 <div class="att-hero">
   <div>
     <div class="att-hero__title">📋 Attendance</div>
-    <div class="att-hero__subtitle">{{ today|date:"l, d F Y" }}</div>
+    <div class="att-hero__subtitle">{{ selected_date|date:"l, d F Y" }}{% if selected_date == today %} · Today{% endif %}</div>
   </div>
+  <form method="get" style="display:flex; align-items:center; gap:0.5rem;">
+    <label for="att_date_picker" style="font-size:0.8rem; font-weight:600; color:var(--text-secondary);">Date:</label>
+    <input type="date" id="att_date_picker" name="date" value="{{ selected_date|date:'Y-m-d' }}"
+           onchange="this.form.submit()"
+           style="padding:0.4rem 0.65rem; border:1px solid var(--border-color, #e5e7eb); border-radius:8px; font-size:0.85rem;">
+  </form>
 </div>
 
 {% if request.user.role != 'Staff' %}
@@ -99,13 +118,19 @@
   </div>
   <div class="att-stat">
     <div class="att-stat__label">Pending Registers</div>
-    <div class="att-stat__value att-stat__value--amber">{{ total_classes|add:"-"|add:completed_count }}</div>
+    <div class="att-stat__value att-stat__value--amber">{{ pending_count }}</div>
+  </div>
+  <div class="att-stat">
+    <div class="att-stat__label">Absent / Late / Excused</div>
+    <div class="att-stat__value" style="font-size:1.25rem;">
+      <span style="color:#dc2626;">{{ total_absent }} Absent</span> · <span style="color:#d97706;">{{ total_late }} Late</span> · <span style="color:#2563eb;">{{ total_excused }} Excused</span>
+    </div>
   </div>
 </div>
 {% endif %}
 
 {% if my_class %}
-<!-- Form Teacher Spotlight -->
+<!-- Form Teacher Spotlight (Single Class) -->
 <div class="att-spotlight">
   <div>
     <div class="att-spotlight__title">🎓 My Class — {{ my_class.name }}</div>
@@ -114,6 +139,14 @@
   <a href="{% url 'attendance:class_register' class_id=my_class.pk %}" class="att-spotlight__btn">
     📖 Open Register
   </a>
+</div>
+{% elif my_classes %}
+<!-- Form Teacher Spotlight (Multiple Classes) -->
+<div class="att-spotlight">
+  <div>
+    <div class="att-spotlight__title">🎓 My Classes ({{ my_classes|length }})</div>
+    <div class="att-spotlight__desc">You are assigned as Form Teacher to {{ my_classes|length }} classes. Select any class card below to open its register.</div>
+  </div>
 </div>
 {% elif request.user.role == 'Staff' %}
 <div class="att-spotlight" style="background: linear-gradient(135deg, #4b5563 0%, #374151 100%);">
@@ -124,11 +157,11 @@
 </div>
 {% endif %}
 
-{% if request.user.role != 'Staff' or my_class %}
+{% if request.user.role != 'Staff' or my_classes %}
 <!-- Class Cards Grid -->
 <div class="att-grid">
   {% for card in class_cards %}
-    <a class="att-card" href="{% url 'attendance:class_register' class_id=card.klass.pk %}">
+    <a class="att-card" href="{% url 'attendance:class_register' class_id=card.klass.pk %}?date={{ selected_date|date:'Y-m-d' }}">
       <div class="att-card__header">
         <span class="att-card__name">{{ card.klass.name }}</span>
         {% if card.completed %}
@@ -140,7 +173,7 @@
       <div class="att-card__teacher">
         {% if card.klass.form_teacher %}
           <span>👤 {{ card.klass.form_teacher_name }}</span>
-          {% if can_manage %}
+          {% if can_manage_classes %}
             <span onclick="event.preventDefault(); window.location='{% url 'academic:class_edit' card.klass.pk %}';"
                   style="font-size:0.75rem; color:#2563eb; margin-left:0.4rem; font-weight:600; text-decoration:underline; cursor:pointer;"
                   title="Change Form Teacher">
@@ -149,7 +182,7 @@
           {% endif %}
         {% else %}
           <span style="color:#d97706; font-weight:700;">👤 Unassigned</span>
-          {% if can_manage %}
+          {% if can_manage_classes %}
             <span onclick="event.preventDefault(); window.location='{% url 'academic:class_edit' card.klass.pk %}';"
                   style="font-size:0.75rem; color:#2563eb; margin-left:0.4rem; font-weight:700; text-decoration:underline; cursor:pointer;"
                   title="Assign Form Teacher">
@@ -160,14 +193,18 @@
       </div>
       {% if card.completed %}
         <div class="att-card__stats">
-          <strong>{{ card.present }}</strong> / {{ card.total }} present · <strong>{{ card.rate }}%</strong>
+          <strong>{{ card.present }}</strong> / {{ card.total }} present
+          {% if card.absent %} · <span style="color:#dc2626; font-weight:600;">{{ card.absent }} absent</span>{% endif %}
+          {% if card.late %} · <span style="color:#d97706; font-weight:600;">{{ card.late }} late</span>{% endif %}
+          {% if card.excused %} · <span style="color:#2563eb; font-weight:600;">{{ card.excused }} excused</span>{% endif %}
+          · <strong>{{ card.rate }}%</strong>
         </div>
         <div class="att-card__bar">
           <div class="att-card__bar-fill {% if card.rate >= 90 %}att-card__bar-fill--green{% else %}att-card__bar-fill--amber{% endif %}"
                style="width: {{ card.rate }}%"></div>
         </div>
       {% else %}
-        <div class="att-card__stats">No attendance recorded today</div>
+        <div class="att-card__stats">No attendance recorded for {{ selected_date|date:"M d" }}</div>
         <div class="att-card__bar">
           <div class="att-card__bar-fill" style="width: 0%"></div>
         </div>

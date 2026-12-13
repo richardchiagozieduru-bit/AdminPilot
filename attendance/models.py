@@ -13,6 +13,7 @@ Constraints:
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Count, Q
 
 from core.models import TenantScopedModel
 
@@ -88,13 +89,19 @@ class ClassAttendanceRegister(TenantScopedModel):
         )
 
     def refresh_counts(self):
-        """Recalculate cached counts from child records."""
-        records = self.records.all()
-        self.total_students = records.count()
-        self.present_count = records.filter(status=AttendanceStatus.PRESENT).count()
-        self.absent_count = records.filter(status=AttendanceStatus.ABSENT).count()
-        self.late_count = records.filter(status=AttendanceStatus.LATE).count()
-        self.excused_count = records.filter(status=AttendanceStatus.EXCUSED).count()
+        """Recalculate cached counts from child records in a single query."""
+        stats = self.records.aggregate(
+            total=Count("id"),
+            present=Count("id", filter=Q(status=AttendanceStatus.PRESENT)),
+            absent=Count("id", filter=Q(status=AttendanceStatus.ABSENT)),
+            late=Count("id", filter=Q(status=AttendanceStatus.LATE)),
+            excused=Count("id", filter=Q(status=AttendanceStatus.EXCUSED)),
+        )
+        self.total_students = stats["total"] or 0
+        self.present_count = stats["present"] or 0
+        self.absent_count = stats["absent"] or 0
+        self.late_count = stats["late"] or 0
+        self.excused_count = stats["excused"] or 0
         self.save(
             update_fields=[
                 "total_students",

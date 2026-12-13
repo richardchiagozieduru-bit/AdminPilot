@@ -36,10 +36,16 @@ TENANT_TABLES = (
     "terms",
     "fee_structures",
     "fee_structure_items",
+    "master_fee_packages",
+    "master_fee_package_items",
     "student_fee_assignments",
+    "student_fee_items",
     "payments",
+    "payment_item_allocations",
     "receipts",
     "credit_transactions",
+    "class_attendance_registers",
+    "attendance_records",
     "bulk_import_batches",
     "bulk_import_rows",
     "institution_number_sequences",
@@ -53,7 +59,7 @@ def tenant_tables_in(queries):
     for query in queries:
         sql = query["sql"].lower()
         for table in TENANT_TABLES:
-            if f"[{table}]" in sql or f" {table} " in sql:
+            if f"[{table}]" in sql or f'"{table}"' in sql or f" {table} " in sql:
                 hit.add(table)
     return hit
 
@@ -233,3 +239,26 @@ class RejectionTests(PlatformIsolationTestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_cannot_approve_or_re_reject_non_pending_institution(self):
+        reject_institution(self.pending, self.reviewer, "Incomplete docs.")
+        with self.assertRaises(ApprovalError):
+            approve_institution(self.pending, self.reviewer)
+        with self.assertRaises(ApprovalError):
+            reject_institution(self.pending, self.reviewer, "Overwrite reason.")
+
+    def test_platform_login_renders_200_for_authenticated_school_user(self):
+        from accounts.models import User
+        from core.middleware import institution_db_context
+
+        approve_institution(self.pending, self.reviewer)
+        with institution_db_context(self.pending.pk):
+            self.assertTrue(User.objects.filter(email="ada@pending.example", is_active=True).exists())
+        login_resp = self.client.post(
+            reverse("accounts:login"),
+            {"username": "ada@pending.example", "password": "correct-horse-9"},
+        )
+        self.assertEqual(login_resp.status_code, 302)
+
+        resp = self.client.get(reverse("platform_admin:login"))
+        self.assertEqual(resp.status_code, 200)

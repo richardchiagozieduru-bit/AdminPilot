@@ -218,7 +218,7 @@ class StudentFeeAssignment(TenantScopedModel):
             self.total_paid > Decimal("0.00") or self.amount_due == Decimal("0.00")
         )
 
-    def get_item_breakdown(self, exclude_payment_id=None):
+    def get_item_breakdown(self, exclude_payment_id=None, auto_sync=True):
         """Returns a list of dicts for each FeeStructureItem / StudentFeeItem under this assignment,
         calculating how much has been paid to date, the remaining amount,
         and settlement status ('paid', 'partial', 'unpaid').
@@ -226,6 +226,7 @@ class StudentFeeAssignment(TenantScopedModel):
         active_payments = self.payments.filter(status=PaymentStatus.ACTIVE)
         if exclude_payment_id:
             active_payments = active_payments.exclude(pk=exclude_payment_id)
+        active_payments_list = list(active_payments)
         allocations = (
             PaymentItemAllocation.objects.filter(payment__in=active_payments)
             .order_by()
@@ -251,33 +252,65 @@ class StudentFeeAssignment(TenantScopedModel):
             or Decimal("0.00")
         )
 
-        credit_payments = (
-            active_payments.filter(method=PaymentMethod.CREDIT)
-            .order_by()
-            .aggregate(total=models.Sum("amount"))["total"]
+        credited_back = (
+            active_payments.order_by().aggregate(total=models.Sum("credit_transactions__amount"))["total"]
             or Decimal("0.00")
         )
-        applied_credits_total = abs(
+        total_settled_sum = sum(
+            (p.total_settled for p in active_payments_list), Decimal("0.00")
+        )
+        credit_payments = sum(
+            (
+                p.credit_applied
+                if (p.credit_applied and p.credit_applied > Decimal("0.00"))
+                else (p.amount if p.method == PaymentMethod.CREDIT else Decimal("0.00"))
+                for p in active_payments_list
+            ),
+            Decimal("0.00"),
+        )
+        excluded_credit_used = Decimal("0.00")
+        if exclude_payment_id:
+            excluded_pmt = self.payments.filter(pk=exclude_payment_id).first()
+            if excluded_pmt:
+                excluded_credit_used = (
+                    excluded_pmt.credit_applied
+                    if (excluded_pmt.credit_applied and excluded_pmt.credit_applied > Decimal("0.00"))
+                    else (
+                        excluded_pmt.amount
+                        if excluded_pmt.method == PaymentMethod.CREDIT
+                        else Decimal("0.00")
+                    )
+                )
+
+        applied_credits_net = (
             self.applied_credits.order_by().aggregate(total=models.Sum("amount"))["total"]
             or Decimal("0.00")
         )
-        legacy_applied_credits = max(Decimal("0.00"), applied_credits_total - credit_payments)
-        total_allocated = (
-            sum(fee_item_paid_map.values(), Decimal("0.00"))
-            + sum(student_item_paid_map.values(), Decimal("0.00"))
-            + deposit_allocated
+        applied_credits_total = (
+            abs(applied_credits_net) if applied_credits_net < Decimal("0.00") else Decimal("0.00")
         )
-        total_active_paid = (
-            active_payments.order_by().aggregate(t=models.Sum("amount"))["t"]
-            or Decimal("0.00")
-        ) + legacy_applied_credits
-        unallocated_paid = max(Decimal("0.00"), total_active_paid - total_allocated)
+        effective_applied_credits = max(Decimal("0.00"), applied_credits_total - excluded_credit_used)
+        legacy_applied_credits = max(Decimal("0.00"), effective_applied_credits - credit_payments)
+
+        item_allocated = sum(fee_item_paid_map.values(), Decimal("0.00")) + sum(
+            student_item_paid_map.values(), Decimal("0.00")
+        )
+        uncredited_deposit = max(Decimal("0.00"), deposit_allocated - credited_back)
+        total_active_paid = (total_settled_sum - credited_back) + legacy_applied_credits
+        unallocated_paid = max(
+            Decimal("0.00"), total_active_paid - (item_allocated + uncredited_deposit)
+        )
 
         breakdown = []
         remaining_unallocated = unallocated_paid
 
-        # If unadjusted and items count or amounts diverge, self-heal
-        if not self.adjustment_reason and (
+        has_custom_items = (
+            self.items.exclude(adjustment_type="standard").exists()
+            or self.items.filter(is_included=False).exists()
+            or self.items.filter(discount_amount__gt=Decimal("0.00")).exists()
+        )
+        # If unadjusted and items count or amounts diverge, self-heal only when allowed
+        if auto_sync and not self.adjustment_reason and not has_custom_items and (
             self.amount_due != self.fee_structure.total_amount
             or self.items.count() != self.fee_structure.items.count()
         ):
@@ -319,13 +352,17 @@ class StudentFeeAssignment(TenantScopedModel):
             total_item_paid = direct_paid + fallback_applied
             remaining = max(Decimal("0.00"), billed - total_item_paid)
 
-            if total_item_paid >= billed and billed > 0:
+            if billed == Decimal("0.00"):
+                status = "exempted"
+                status_label = "Exempted"
+                badge_class = "badge--muted"
+            elif total_item_paid >= billed:
                 status = "paid"
                 status_label = "Paid in full"
                 badge_class = "badge--success"
             elif total_item_paid > 0:
                 status = "partial"
-                pct = int((total_item_paid / billed) * 100) if billed > 0 else 0
+                pct = int((total_item_paid / billed) * 100)
                 status_label = f"Partial ({pct}%)"
                 badge_class = "badge--warning"
             else:

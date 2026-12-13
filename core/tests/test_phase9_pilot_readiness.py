@@ -271,7 +271,8 @@ class MultiTenantPilotReadinessTests(TestCase):
         with institution_db_context(self.inst1.pk):
             self.assertTrue(self.bursar1.role == User.Role.BURSAR)
             self.assertFalse(self.bursar1.is_owner)
-            self.assertFalse(self.bursar1.is_admin)
+            self.assertFalse(self.bursar1.is_staff)
+            self.assertNotEqual(self.bursar1.role, User.Role.ADMINISTRATOR)
 
         with institution_db_context(self.inst2.pk):
             self.assertTrue(self.bursar2.role == User.Role.BURSAR)

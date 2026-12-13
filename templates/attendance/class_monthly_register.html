@@ -183,6 +183,10 @@
     background: #d97706 !important; color: #fff !important; font-weight: 900;
     box-shadow: 0 1px 4px rgba(217, 119, 6, 0.4);
   }
+  .s-btn--e.is-active {
+    background: #4f46e5 !important; color: #fff !important; font-weight: 900;
+    box-shadow: 0 1px 4px rgba(79, 70, 229, 0.4);
+  }
   .s-btn--note {
     font-size: 0.7rem; opacity: 0.45;
   }
@@ -207,6 +211,27 @@
     .reg-mobile-toggle { display: block; }
     .reg-table .hide-mobile { display: none; }
     .reg-table.show-full .hide-mobile { display: table-cell; }
+    .s-btn { width: 32px; height: 32px; font-size: 0.8rem; }
+    .status-btn-group { gap: 4px; padding: 3px; }
+    .reg-table .sticky-col { min-width: 130px; max-width: 155px; white-space: normal; }
+    .student-avatar { display: none; }
+  }
+  @media (max-width: 640px) {
+    .reg-header { flex-direction: column; align-items: stretch; gap: 0.75rem; }
+    .reg-header__title { font-size: 1.25rem; }
+    .reg-month-nav { width: 100%; justify-content: space-between; }
+    .reg-month-nav__label { min-width: 0; flex: 1; }
+    .reg-actions { gap: 0.5rem; }
+    .reg-actions .btn--mark-all,
+    .reg-actions .btn--save,
+    .reg-actions .btn--export {
+      flex: 1 1 auto;
+      justify-content: center;
+      min-height: 42px;
+      padding: 0.55rem 0.85rem;
+      font-size: 0.82rem;
+    }
+    .reg-pagination { flex-direction: column; align-items: stretch; text-align: center; }
   }
 
   /* ─── Student name cell ─────────────────────── */
@@ -274,7 +299,7 @@
       </select>
     </div>
 
-    <form method="post" action="{% url 'attendance:mark_all_present' class_id=klass.pk %}" style="display:inline;">
+    <form method="post" action="{% url 'attendance:mark_all_present' class_id=klass.pk %}" style="display:inline;" onsubmit="isDirty=false;">
       {% csrf_token %}
       <input type="hidden" name="date" value="{{ active_date|date:'Y-m-d' }}">
       <input type="hidden" name="page" value="{{ page_obj.number }}">
@@ -283,7 +308,7 @@
       </button>
     </form>
 
-    <form method="post" action="{% url 'attendance:unmark_all' class_id=klass.pk %}" style="display:inline;">
+    <form method="post" action="{% url 'attendance:unmark_all' class_id=klass.pk %}" style="display:inline;" onsubmit="isDirty=false;">
       {% csrf_token %}
       <input type="hidden" name="date" value="{{ active_date|date:'Y-m-d' }}">
       <input type="hidden" name="page" value="{{ page_obj.number }}">
@@ -337,6 +362,7 @@
           <th class="col-total">P</th>
           <th class="col-total">A</th>
           <th class="col-total">L</th>
+          <th class="col-total">E</th>
           <th class="col-total">%</th>
         </tr>
       </thead>
@@ -356,7 +382,7 @@
             <td class="{% if cell.is_active_day %}col-today{% endif %}{% if cell.date.weekday > 0 and not cell.is_active_day and not cell.is_today %} hide-mobile{% endif %}"
                 data-date="{{ cell.date_str }}" data-student="{{ row.student.pk }}">
               {% if cell.is_active_day and can_manage %}
-                {# Active editable cell for active date: Direct 1-click P / A / L buttons #}
+                {# Active editable cell for active date: Direct 1-click P / A / L / E buttons #}
                 <input type="hidden" name="student_{{ row.student.pk }}" id="status_{{ row.student.pk }}"
                        value="{{ cell.status }}">
                 <input type="hidden" name="remark_{{ row.student.pk }}" id="remark_{{ row.student.pk }}"
@@ -374,6 +400,10 @@
                           id="sbtn_l_{{ row.student.pk }}"
                           onclick="setDirectStatus({{ row.student.pk }}, 'late')"
                           title="Mark Late (L) - 1 Click">L</button>
+                  <button type="button" class="s-btn s-btn--e {% if cell.status == 'excused' %}is-active{% endif %}"
+                          id="sbtn_e_{{ row.student.pk }}"
+                          onclick="setDirectStatus({{ row.student.pk }}, 'excused')"
+                          title="Mark Excused (E) - 1 Click">E</button>
                   <button type="button" class="s-btn s-btn--note {% if cell.remark %}has-remark{% endif %}"
                           id="sbtn_note_{{ row.student.pk }}"
                           onclick="openRemarkModal({{ row.student.pk }})"
@@ -394,6 +424,7 @@
           <td class="col-total" id="total_p_{{ row.student.pk }}">{{ row.totals.present }}</td>
           <td class="col-total" id="total_a_{{ row.student.pk }}">{{ row.totals.absent }}</td>
           <td class="col-total" id="total_l_{{ row.student.pk }}">{{ row.totals.late }}</td>
+          <td class="col-total" id="total_e_{{ row.student.pk }}">{{ row.totals.excused }}</td>
           <td class="col-total">
             <span class="rate-badge {% if row.totals.rate >= 90 %}rate-badge--high{% elif row.totals.rate >= 75 %}rate-badge--mid{% else %}rate-badge--low{% endif %}">
               {{ row.totals.rate }}%
@@ -402,7 +433,7 @@
         </tr>
         {% empty %}
         <tr>
-          <td colspan="100" style="text-align:center; padding: 2rem; color: var(--text-secondary);">
+          <td colspan="{{ school_days|length|add:6 }}" style="text-align:center; padding: 2rem; color: var(--text-secondary);">
             No students enrolled in this class for the current term.
           </td>
         </tr>
@@ -417,6 +448,8 @@
                 <div style="font-size:0.7rem; font-weight:700;">
                   <span style="color:#16a34a;">{{ dt.present }}P</span>
                   <span style="color:#dc2626;">{{ dt.absent }}A</span>
+                  {% if dt.late %}<span style="color:#d97706;">{{ dt.late }}L</span>{% endif %}
+                  {% if dt.excused %}<span style="color:#4f46e5;">{{ dt.excused }}E</span>{% endif %}
                 </div>
                 <div class="rate-badge {% if dt.rate >= 90 %}rate-badge--high{% elif dt.rate >= 75 %}rate-badge--mid{% else %}rate-badge--low{% endif %}" style="font-size:0.65rem;">
                   {{ dt.rate }}%
@@ -426,7 +459,7 @@
               {% endif %}
             </td>
           {% endfor %}
-          <td class="col-total" colspan="4"></td>
+          <td class="col-total" colspan="5"></td>
         </tr>
       </tfoot>
     </table>
@@ -442,6 +475,7 @@
   <div style="display:flex; align-items:center; gap:0.5rem;">
     {% if page_obj.has_previous %}
       <a href="?year={{ year }}&month={{ month }}&date={{ active_date|date:'Y-m-d' }}&page={{ page_obj.previous_page_number }}"
+         onclick="return confirmLeaveIfDirty(event)"
          class="btn--export" style="text-decoration:none; padding:0.4rem 0.8rem; font-size:0.8rem;">
         ◀ Previous 20
       </a>
@@ -457,6 +491,7 @@
 
     {% if page_obj.has_next %}
       <a href="?year={{ year }}&month={{ month }}&date={{ active_date|date:'Y-m-d' }}&page={{ page_obj.next_page_number }}"
+         onclick="return confirmLeaveIfDirty(event)"
          class="btn--export" style="text-decoration:none; padding:0.4rem 0.8rem; font-size:0.8rem;">
         Next 20 ▶
       </a>
@@ -482,6 +517,27 @@
 </div>
 
 <script>
+  var isDirty = false;
+
+  function markDirty() {
+    isDirty = true;
+  }
+
+  function confirmLeaveIfDirty(event) {
+    if (isDirty && !confirm('You have unsaved attendance changes on this page. Discard changes and continue?')) {
+      if (event) event.preventDefault();
+      return false;
+    }
+    return true;
+  }
+
+  window.addEventListener('beforeunload', function(e) {
+    if (isDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
   // ─── Direct Status Selection logic (1-click) ────────
   function setDirectStatus(studentId, targetStatus) {
     var input = document.getElementById('status_' + studentId);
@@ -491,18 +547,21 @@
     // Toggle off if clicking the already selected status
     var next = (current === targetStatus) ? '' : targetStatus;
     input.value = next;
+    markDirty();
 
     var btnP = document.getElementById('sbtn_p_' + studentId);
     var btnA = document.getElementById('sbtn_a_' + studentId);
     var btnL = document.getElementById('sbtn_l_' + studentId);
+    var btnE = document.getElementById('sbtn_e_' + studentId);
 
     if (btnP) btnP.classList.toggle('is-active', next === 'present');
     if (btnA) btnA.classList.toggle('is-active', next === 'absent');
     if (btnL) btnL.classList.toggle('is-active', next === 'late');
+    if (btnE) btnE.classList.toggle('is-active', next === 'excused');
   }
 
   // Fallback cycle function if used
-  const STATUS_CYCLE = ['present', 'absent', 'late', ''];
+  const STATUS_CYCLE = ['present', 'absent', 'late', 'excused', ''];
   const STATUS_ICONS = { present: '✓', absent: '✕', late: '⏱', excused: 'E', '': '·' };
   const STATUS_CLASSES = { present: 'status-cell--present', absent: 'status-cell--absent', late: 'status-cell--late', excused: 'status-cell--excused', '': 'status-cell--empty' };
 
@@ -515,17 +574,24 @@
     var next = STATUS_CYCLE[(idx + 1) % STATUS_CYCLE.length];
 
     input.value = next;
+    markDirty();
     cell.className = 'status-cell ' + (STATUS_CLASSES[next] || 'status-cell--empty');
     cell.textContent = STATUS_ICONS[next] || '·';
   }
 
   function changeActiveDate(dateStr) {
+    if (!confirmLeaveIfDirty(null)) {
+      var select = document.getElementById('activeDaySelect');
+      if (select) select.value = '{{ active_date|date:"Y-m-d" }}';
+      return;
+    }
     var url = new URL(window.location.href);
     url.searchParams.set('date', dateStr);
     window.location.href = url.toString();
   }
 
   function saveRegister() {
+    isDirty = false;
     document.getElementById('attendanceForm').submit();
   }
 
@@ -552,6 +618,9 @@
       var noteBtn = document.getElementById('sbtn_note_' + remarkStudentId);
       if (remarkHidden) {
         var val = document.getElementById('remarkInput').value.trim();
+        if (remarkHidden.value !== val) {
+          markDirty();
+        }
         remarkHidden.value = val;
         if (noteBtn) {
           noteBtn.classList.toggle('has-remark', val.length > 0);

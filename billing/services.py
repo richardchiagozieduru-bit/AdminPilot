@@ -182,15 +182,48 @@ def apply_package_to_classes(
                 existing.template = package
                 existing.total_amount = package.total_amount
                 existing.save(update_fields=["name", "template", "total_amount"])
-                existing.items.all().delete()
-                for it in items_data:
-                    FeeStructureItem.unscoped.create(
-                        institution_id=institution_id,
-                        fee_structure=existing,
-                        name=it["name"],
-                        amount=it["amount"],
-                        is_mandatory=it["is_mandatory"],
-                    )
+                has_protected_allocs = PaymentItemAllocation.unscoped.filter(
+                    fee_item__fee_structure=existing
+                ).exists()
+                if not has_protected_allocs:
+                    existing.items.all().delete()
+                    for it in items_data:
+                        FeeStructureItem.unscoped.create(
+                            institution_id=institution_id,
+                            fee_structure=existing,
+                            name=it["name"],
+                            amount=it["amount"],
+                            is_mandatory=it["is_mandatory"],
+                        )
+                else:
+                    existing_items_by_name = {
+                        fi.name.strip().lower(): fi for fi in existing.items.all()
+                    }
+                    kept_names = set()
+                    for it in items_data:
+                        key = it["name"].strip().lower()
+                        kept_names.add(key)
+                        fi = existing_items_by_name.get(key)
+                        if fi:
+                            fi.name = it["name"]
+                            fi.amount = it["amount"]
+                            fi.is_mandatory = it["is_mandatory"]
+                            fi.save(update_fields=["name", "amount", "is_mandatory"])
+                        else:
+                            FeeStructureItem.unscoped.create(
+                                institution_id=institution_id,
+                                fee_structure=existing,
+                                name=it["name"],
+                                amount=it["amount"],
+                                is_mandatory=it["is_mandatory"],
+                            )
+                    for key, fi in existing_items_by_name.items():
+                        if key not in kept_names:
+                            if fi.allocations.exists():
+                                fi.amount = Decimal("0.00")
+                                fi.save(update_fields=["amount"])
+                            else:
+                                fi.delete()
                 for assignment in existing.assignments.all():
                     sync_student_fee_items(assignment)
                 sync_fee_structure_assignments(fee_structure=existing, actor=actor, ip_address=ip_address)
@@ -274,7 +307,12 @@ def sync_student_fee_items(assignment):
       existing custom overrides or discounts.
     """
     structure = assignment.fee_structure
-    is_unadjusted = not bool(assignment.adjustment_reason)
+    has_custom_items = (
+        assignment.items.exclude(adjustment_type="standard").exists()
+        or assignment.items.filter(is_included=False).exists()
+        or assignment.items.filter(discount_amount__gt=Decimal("0.00")).exists()
+    )
+    is_unadjusted = (not bool(assignment.adjustment_reason)) and (not has_custom_items)
 
     if is_unadjusted and assignment.amount_due != structure.total_amount:
         assignment.amount_due = structure.total_amount
@@ -287,6 +325,7 @@ def sync_student_fee_items(assignment):
     structure_items = list(structure.items.all())
     current_fsi_ids = {item.pk for item in structure_items}
     structure_names = {item.name.strip().lower() for item in structure_items}
+    added_amount = Decimal("0.00")
 
     for item in structure_items:
         s_item = by_fsi_id.get(item.pk) or by_name.get(item.name.strip().lower())
@@ -326,9 +365,16 @@ def sync_student_fee_items(assignment):
                 adjustment_type="standard",
                 discount_amount=Decimal("0.00"),
             )
+            added_amount += item.amount
+
+    if not is_unadjusted and added_amount > Decimal("0.00"):
+        assignment.amount_due += added_amount
+        assignment.save(update_fields=["amount_due"])
 
     if is_unadjusted:
         for si in existing_student_items:
+            if si.adjustment_type != "standard":
+                continue
             is_orphaned_id = si.fee_structure_item_id and si.fee_structure_item_id not in current_fsi_ids
             is_orphaned_name = (not si.fee_structure_item_id) and (si.name.strip().lower() not in structure_names)
             if is_orphaned_id or is_orphaned_name:
@@ -654,8 +700,15 @@ def customize_student_fee_package(
 
     old_amount = assignment.amount_due
 
-    # Delete existing items not referenced or recreate cleanly
-    assignment.items.all().delete()
+    # Preserve historical items referenced by reversed-payment allocations
+    for existing_item in assignment.items.all():
+        if existing_item.allocations.exists():
+            if existing_item.is_included or existing_item.amount != Decimal("0.00"):
+                existing_item.is_included = False
+                existing_item.amount = Decimal("0.00")
+                existing_item.save(update_fields=["is_included", "amount"])
+        else:
+            existing_item.delete()
 
     new_total = Decimal("0.00")
     recorded_items = []
@@ -681,10 +734,11 @@ def customize_student_fee_package(
 
         fsi = None
         if fsi_id:
-            try:
-                fsi = FeeStructureItem.objects.get(pk=fsi_id)
-            except FeeStructureItem.DoesNotExist:
-                pass
+            fsi = FeeStructureItem.objects.filter(
+                pk=fsi_id,
+                fee_structure=assignment.fee_structure,
+                institution_id=assignment.institution_id,
+            ).first()
 
         StudentFeeItem.unscoped.create(
             institution_id=assignment.institution_id,
@@ -931,15 +985,36 @@ def delete_fee_structure(
     institution_id = fee_structure.institution_id
 
     # Cleanly remove all payment-related rows under assignments of this structure
-    for assignment in fee_structure.assignments.all():
+    # and reconcile affected students' cached credit_balance.
+    student_credit_deltas = {}
+    students_by_id = {}
+    for assignment in fee_structure.assignments.select_related("student").all():
+        student = assignment.student
+        students_by_id[student.pk] = student
         for payment in assignment.payments.all():
             PaymentItemAllocation.unscoped.filter(payment=payment).delete()
+            for ct in CreditTransaction.unscoped.filter(source_payment=payment):
+                student_credit_deltas[student.pk] = (
+                    student_credit_deltas.get(student.pk, Decimal("0.00"))
+                    - (ct.amount or Decimal("0.00"))
+                )
             CreditTransaction.unscoped.filter(source_payment=payment).delete()
             if hasattr(payment, "receipt") and payment.receipt:
                 payment.receipt.delete()
             payment.delete()
+        for ct in CreditTransaction.unscoped.filter(applied_to_assignment=assignment):
+            student_credit_deltas[student.pk] = (
+                student_credit_deltas.get(student.pk, Decimal("0.00"))
+                - (ct.amount or Decimal("0.00"))
+            )
         CreditTransaction.unscoped.filter(applied_to_assignment=assignment).delete()
         assignment.delete()
+
+    for s_pk, delta in student_credit_deltas.items():
+        if delta != Decimal("0.00"):
+            st = students_by_id[s_pk]
+            st.credit_balance = max(Decimal("0.00"), (st.credit_balance or Decimal("0.00")) + delta)
+            st.save(update_fields=["credit_balance"])
 
     # Delete items
     fee_structure.items.all().delete()
@@ -1041,11 +1116,24 @@ def record_payment(
 
     credit_applied = Decimal("0.00")
     credit_created = Decimal("0.00")
+    outstanding = assignment.outstanding_balance
 
     # Step 1: Apply existing credit if requested
     if apply_credit and student.credit_balance > 0:
-        outstanding = assignment.outstanding_balance
-        credit_to_apply = min(student.credit_balance, outstanding)
+        selected_alloc_total = sum(
+            (
+                Decimal(str(alloc.get("amount", "0.00")))
+                for alloc in (item_allocations or [])
+                if Decimal(str(alloc.get("amount", "0.00"))) > Decimal("0.00")
+            ),
+            Decimal("0.00"),
+        )
+        max_credit_for_selection = (
+            min(outstanding, selected_alloc_total)
+            if (item_allocations and selected_alloc_total > Decimal("0.00"))
+            else outstanding
+        )
+        credit_to_apply = min(student.credit_balance, max_credit_for_selection)
         if credit_to_apply > 0:
             CreditTransaction.unscoped.create(
                 institution_id=institution.pk,
@@ -1211,12 +1299,13 @@ def record_payment(
         issued_by=actor,
     )
 
-    # Step 5: Check for overpayment and create credit
-    # Recalculate balance after the payment is recorded (using un-clamped raw_balance)
-    new_balance = assignment.raw_balance
-    if new_balance < 0:
-        # The overpayment amount is the absolute value of the negative balance
-        credit_created = abs(new_balance)
+    # Step 5: Record advance deposits and any current-term overpayments as student credit
+    fee_payment_portion = max(Decimal("0.00"), actual_payment_amount - deposit_amount)
+    overpayment_portion = max(
+        Decimal("0.00"), (fee_payment_portion + credit_applied) - outstanding
+    )
+    credit_created = deposit_amount + overpayment_portion
+    if credit_created > Decimal("0.00"):
         CreditTransaction.unscoped.create(
             institution_id=institution.pk,
             amount=credit_created,
@@ -1301,6 +1390,11 @@ def reverse_payment(
         if student.credit_balance < 0:
             student.credit_balance = Decimal("0.00")
         student.save(update_fields=["credit_balance"])
+        CreditTransaction.unscoped.create(
+            institution_id=payment.institution_id,
+            amount=-credit_reversed,
+            source_payment=payment,
+        )
 
     # If the payment was made via credit or included credit, restore the credit balance to the student
     # and offset the applied credit on the fee assignment so the outstanding balance goes back up

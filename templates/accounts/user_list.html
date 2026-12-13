@@ -67,6 +67,18 @@ User list (docs/03_Views_and_Endpoints.md: /settings/users/). Owner only.
     </div>
   </div>
 
+  {% if is_paginated %}
+    <nav class="quick-actions" aria-label="Pagination" style="margin-top:1rem;">
+      {% if page_obj.has_previous %}
+        <a class="btn btn--secondary" href="?page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="page-header__sub">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="btn btn--secondary" href="?page={{ page_obj.next_page_number }}">Next</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+
   <!-- Direct Teacher Creation Modal -->
   <div id="directTeacherModal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(2px);">
     <div style="background:var(--card-bg, #fff); border-radius:16px; padding:2rem; width:90%; max-width:480px; box-shadow:0 20px 40px rgba(0,0,0,0.2); position:relative; border:1px solid var(--border-color, #e5e7eb);">
@@ -97,10 +109,20 @@ User list (docs/03_Views_and_Endpoints.md: /settings/users/). Owner only.
             <input type="text" name="phone" placeholder="08012345678" style="width:100%; padding:0.6rem 0.75rem; border:1px solid var(--border-color, #e5e7eb); border-radius:8px; font-size:0.9rem;">
           </div>
 
-          <div style="margin-bottom:1.5rem;">
+          <div style="margin-bottom:1rem;">
             <label style="display:block; font-weight:600; font-size:0.85rem; margin-bottom:0.35rem;">Initial Password *</label>
             <input type="text" name="password" required value="Welcome@2026" style="width:100%; padding:0.6rem 0.75rem; border:1px solid var(--border-color, #e5e7eb); border-radius:8px; font-size:0.9rem; font-family:monospace; background:#f9fafb;">
             <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.25rem; display:block;">Give this password to the teacher to log in immediately.</span>
+          </div>
+
+          <div style="margin-bottom:1.5rem;">
+            <label style="display:block; font-weight:600; font-size:0.85rem; margin-bottom:0.35rem;">Assign as Form Teacher (Optional)</label>
+            <select name="assigned_class" style="width:100%; padding:0.6rem 0.75rem; border:1px solid var(--border-color, #e5e7eb); border-radius:8px; font-size:0.9rem;">
+              <option value="">— Do not assign to a class yet —</option>
+              {% for cls in classes %}
+                <option value="{{ cls.pk }}">{{ cls.name }}</option>
+              {% endfor %}
+            </select>
           </div>
 
           <div style="display:flex; justify-content:flex-end; gap:0.75rem;">
@@ -164,6 +186,7 @@ User list (docs/03_Views_and_Endpoints.md: /settings/users/). Owner only.
       errDiv.style.display = 'none';
 
       var formData = new FormData(form);
+      var submittedPassword = formData.get('password') || '';
 
       try {
         var resp = await fetch("{% url 'accounts:user_direct_create' %}", {
@@ -180,8 +203,8 @@ User list (docs/03_Views_and_Endpoints.md: /settings/users/). Owner only.
           document.getElementById('modalSuccessSection').style.display = 'block';
           document.getElementById('credName').textContent = data.full_name;
           document.getElementById('credEmail').textContent = data.email;
-          document.getElementById('credPassword').textContent = data.password;
-          createdCredentialsText = "Hello " + data.full_name + ",\nYour AdminPilot teacher account is ready:\nEmail: " + data.email + "\nPassword: " + data.password + "\nLog in at: " + window.location.origin + "/login/";
+          document.getElementById('credPassword').textContent = submittedPassword;
+          createdCredentialsText = "Hello " + data.full_name + ",\nYour AdminPilot teacher account is ready:\nEmail: " + data.email + "\nPassword: " + submittedPassword + "\nLog in at: " + window.location.origin + "/login/";
         } else {
           var msgs = [];
           if (data.errors) {
@@ -191,7 +214,7 @@ User list (docs/03_Views_and_Endpoints.md: /settings/users/). Owner only.
           } else {
             msgs.push(data.message || 'Something went wrong.');
           }
-          errDiv.innerHTML = msgs.join('<br>');
+          errDiv.textContent = msgs.join(' ');
           errDiv.style.display = 'block';
         }
       } catch (err) {

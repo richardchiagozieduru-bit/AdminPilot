@@ -40,9 +40,11 @@ Greeting, modern KPI stat widgets with icons, quick actions bar, recent payments
       <p>
         Fee structures and student enrolments are both tracked against an active academic term. Set your current term to begin managing fees.
       </p>
-      <p class="quick-actions" style="margin-top:var(--space-3);">
-        <a class="btn btn--primary" href="{% url 'academic:structure' %}">Set the current term</a>
-      </p>
+      {% if user.is_owner %}
+        <p class="quick-actions" style="margin-top:var(--space-3);">
+          <a class="btn btn--primary" href="{% url 'academic:structure' %}">Set the current term</a>
+        </p>
+      {% endif %}
     </div>
   {% endif %}
 

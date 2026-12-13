@@ -33,6 +33,13 @@ builds from core.permissions. Icons are attached inline per module URL name.
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="topnav">
+    <button type="button" class="topnav__menu-btn" id="mobile-nav-toggle"
+            aria-label="Toggle navigation menu" aria-controls="app-sidebar" aria-expanded="false"
+            onclick="toggleMobileNav()">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+      </svg>
+    </button>
     <a class="topnav__brand" href="{% url 'core:dashboard' %}">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
@@ -52,7 +59,8 @@ builds from core.permissions. Icons are attached inline per module URL name.
       </span>
     {% endif %}
 
-    <div class="topnav__search">
+    {% if user.role != 'Staff' %}
+    <div class="topnav__search" id="topnav-search">
       <svg class="topnav__search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="11" cy="11" r="8"/>
         <path d="m21 21-4.3-4.3"/>
@@ -61,8 +69,18 @@ builds from core.permissions. Icons are attached inline per module URL name.
         <input type="text" name="q" class="topnav__search-input" placeholder="Search students... (Ctrl+K)" aria-label="Global search">
       </form>
     </div>
+    {% endif %}
 
     <div class="topnav__user">
+      {% if user.role != 'Staff' %}
+        <button type="button" class="topnav__search-toggle" id="mobile-search-toggle"
+                aria-label="Toggle search" aria-controls="topnav-search" aria-expanded="false"
+                onclick="toggleMobileSearch()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+        </button>
+      {% endif %}
       <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle theme" onclick="toggleAdminPilotTheme()">
         <svg id="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
@@ -90,7 +108,7 @@ builds from core.permissions. Icons are attached inline per module URL name.
 
   <div class="layout">
     {% block sidebar %}
-      <nav class="sidebar" aria-label="Modules">
+      <nav class="sidebar" id="app-sidebar" aria-label="Modules">
         {% for module in nav_modules %}
           <a class="sidebar__link{% if request.resolver_match.view_name == module.url_name %} sidebar__link--active{% endif %}"
              href="{% url module.url_name %}">
@@ -124,6 +142,7 @@ builds from core.permissions. Icons are attached inline per module URL name.
         {% endfor %}
       </nav>
     {% endblock %}
+    <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="closeMobileNav()"></div>
 
     <main class="content" id="main">
       {% if messages %}
@@ -162,16 +181,80 @@ builds from core.permissions. Icons are attached inline per module URL name.
       updateThemeIcons();
     }
 
-    // Keyboard shortcut (Ctrl+K) for search
+    function closeMobileNav() {
+      var sidebar = document.getElementById('app-sidebar');
+      var backdrop = document.getElementById('sidebar-backdrop');
+      var toggle = document.getElementById('mobile-nav-toggle');
+      if (sidebar) sidebar.classList.remove('is-open');
+      if (backdrop) backdrop.classList.remove('is-open');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    }
+
+    function toggleMobileNav() {
+      var sidebar = document.getElementById('app-sidebar');
+      var backdrop = document.getElementById('sidebar-backdrop');
+      var toggle = document.getElementById('mobile-nav-toggle');
+      if (!sidebar) return;
+      var willOpen = !sidebar.classList.contains('is-open');
+      if (willOpen) {
+        closeMobileSearch();
+        sidebar.classList.add('is-open');
+        if (backdrop) backdrop.classList.add('is-open');
+        if (toggle) toggle.setAttribute('aria-expanded', 'true');
+      } else {
+        closeMobileNav();
+      }
+    }
+
+    function closeMobileSearch() {
+      var searchBox = document.getElementById('topnav-search');
+      var searchBtn = document.getElementById('mobile-search-toggle');
+      if (searchBox) searchBox.classList.remove('is-open');
+      if (searchBtn) searchBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function toggleMobileSearch() {
+      var searchBox = document.getElementById('topnav-search');
+      var searchBtn = document.getElementById('mobile-search-toggle');
+      if (!searchBox) return;
+      var willOpen = !searchBox.classList.contains('is-open');
+      if (willOpen) {
+        closeMobileNav();
+        searchBox.classList.add('is-open');
+        if (searchBtn) searchBtn.setAttribute('aria-expanded', 'true');
+        var input = searchBox.querySelector('.topnav__search-input');
+        if (input) input.focus();
+      } else {
+        closeMobileSearch();
+      }
+    }
+
+    // Keyboard shortcuts: Ctrl/Cmd+K for search, Escape to close mobile overlays
     document.addEventListener('keydown', function(e) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         var searchInput = document.querySelector('.topnav__search-input');
         if (searchInput) searchInput.focus();
+      } else if (e.key === 'Escape') {
+        closeMobileNav();
+        closeMobileSearch();
       }
     });
 
-    document.addEventListener('DOMContentLoaded', updateThemeIcons);
+    window.addEventListener('resize', function() {
+      if (window.innerWidth > 960) {
+        closeMobileNav();
+        closeMobileSearch();
+      }
+    });
+
+    document.addEventListener('DOMContentLoaded', function() {
+      updateThemeIcons();
+      var links = document.querySelectorAll('#app-sidebar .sidebar__link');
+      links.forEach(function(link) {
+        link.addEventListener('click', closeMobileNav);
+      });
+    });
     updateThemeIcons();
   </script>
 </body>

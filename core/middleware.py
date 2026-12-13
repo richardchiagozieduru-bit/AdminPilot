@@ -37,22 +37,28 @@ AUTH_LOOKUP_KEY = "auth_lookup"
 
 
 def _set_session_key(key, value):
-    """EXEC sp_set_session_context for one key on the current connection.
+    """Set a tenant context key on the current DB connection.
 
-    read_only is 0 deliberately. Locking a value would look safer and is in
-    fact the bug described above — a pooled connection must be re-stampable.
+    On PostgreSQL, sets `app.<key>` via set_config(..., is_local=false) so it
+    survives across queries in the same request and is cleared in `finally`.
+    On SQL Server, executes sp_set_session_context with @read_only = 0.
     """
     with connection.cursor() as cursor:
-        if value is None:
-            cursor.execute(
-                "EXEC sp_set_session_context @key = %s, @value = NULL, @read_only = 0",
-                [key],
-            )
+        if connection.vendor == "postgresql":
+            pg_key = f"app.{key}"
+            pg_val = "" if value is None else str(value)
+            cursor.execute("SELECT set_config(%s, %s, false)", [pg_key, pg_val])
         else:
-            cursor.execute(
-                "EXEC sp_set_session_context @key = %s, @value = %s, @read_only = 0",
-                [key, value],
-            )
+            if value is None:
+                cursor.execute(
+                    "EXEC sp_set_session_context @key = %s, @value = NULL, @read_only = 0",
+                    [key],
+                )
+            else:
+                cursor.execute(
+                    "EXEC sp_set_session_context @key = %s, @value = %s, @read_only = 0",
+                    [key, value],
+                )
 
 
 def set_database_session_context(institution_id):
@@ -150,8 +156,6 @@ class TenantContextMiddleware:
             # runs unstamped, and with the clear-on-exit below that means it
             # runs with no tenant rather than the wrong one.
             set_database_session_context(institution_id)
-            if request.path.startswith("/admin/"):
-                _set_session_key(AUTH_LOOKUP_KEY, 1)
             request.institution_id = institution_id
             response = self.get_response(request)
         finally:

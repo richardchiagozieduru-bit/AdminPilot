@@ -5,7 +5,11 @@ Handles atomic institution registration and owner creation, staff user invites
 (CR-003 manual setup link generation), account activation, and role/status updates.
 """
 
+import re
+import unicodedata
+
 from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -18,11 +22,22 @@ from .models import User
 
 
 def _derive_code(name, existing_codes):
-    words = [w for w in name.upper().split() if w[:1].isalnum()]
+    ascii_name = (
+        unicodedata.normalize("NFKD", name or "")
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .upper()
+    )
+    cleaned_words = [
+        re.sub(r"[^A-Z0-9]", "", w) for w in ascii_name.split()
+    ]
+    words = [w for w in cleaned_words if w]
     base = "".join(w[0] for w in words[:3]) if words else ""
     if len(base) < 3:
-        base = "".join(ch for ch in name.upper() if ch.isalnum())[:4]
-    base = (base or "SCH")[:12]
+        base = re.sub(r"[^A-Z0-9]", "", ascii_name)[:4]
+    if len(base) < 2:
+        base = "SCH"
+    base = base[:12]
 
     if base not in existing_codes:
         return base
@@ -126,15 +141,20 @@ def update_user_role_and_status(
     *, user, role, is_active, actor, ip_address=None
 ):
     """Update a staff member's role or toggle active status (Owner only)."""
+    if user.is_owner:
+        raise ValidationError("The Owner's role or status cannot be changed.")
+
     old_role = user.role
     old_status = user.is_active
+    if old_role == role and old_status == is_active:
+        return user
 
     with institution_db_context(user.institution_id):
         user.role = role
         user.is_active = is_active
         user.save(update_fields=["role", "is_active"])
 
-        action = "user.updated" if is_active else "user.disabled"
+        action = "user.disabled" if (old_status and not is_active) else "user.updated"
         write_audit_log(
             institution_id=user.institution_id,
             actor=actor,

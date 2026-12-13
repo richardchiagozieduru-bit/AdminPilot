@@ -798,6 +798,78 @@ class ClassDeleteTests(ApprovedSchoolTestCase):
             self.assertIsNotNone(log)
             self.assertIn("JSS 1B", log.summary)
 
+    def test_class_with_attendance_registers_cannot_be_deleted(self):
+        import datetime
+        from attendance.models import ClassAttendanceRegister
+
+        empty_class = self.classes[1]
+        with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            ClassAttendanceRegister.objects.create(
+                institution_id=self.institution.pk,
+                klass=empty_class,
+                session=self.session,
+                term=self.term,
+                date=datetime.date(2026, 9, 15),
+                taken_by=owner,
+            )
+
+        self.sign_in_owner()
+        url = reverse("academic:class_delete", args=[empty_class.pk])
+        get_resp = self.client.get(url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertFalse(get_resp.context["is_deletable"])
+
+        post_resp = self.client.post(url)
+        self.assertEqual(post_resp.status_code, 302)
+        with self.in_school():
+            self.assertTrue(Class.objects.filter(pk=empty_class.pk).exists())
+
+    def test_set_current_session_clears_old_session_current_term(self):
+        with self.in_school():
+            next_session = Session.unscoped.create(
+                institution=self.institution,
+                name="2027/2028",
+                start_date=SESSION_END,
+                end_date=NEXT_SESSION_END,
+            )
+            set_current_session(self.institution.pk, next_session)
+            self.term.refresh_from_db()
+            self.assertFalse(self.term.is_current)
+
+    def test_transferred_student_not_counted_or_listed_in_old_class(self):
+        from students.services import change_student_class
+
+        old_class, new_class = self.classes[0], self.classes[1]
+        student = self.enroll_a_student(old_class, self.session, self.term)
+        with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            change_student_class(
+                student=student,
+                klass=new_class,
+                session=self.session,
+                term=self.term,
+                actor=owner,
+            )
+
+        self.sign_in_owner()
+        list_resp = self.client.get(reverse("academic:class_list"))
+        with self.in_school():
+            counts = {c.name: c.student_count for c in list_resp.context["classes"]}
+        self.assertEqual(counts, {"JSS 1A": 0, "JSS 1B": 1})
+
+        old_detail = self.client.get(reverse("academic:class_detail", args=[old_class.pk]))
+        self.assertEqual(old_detail.context["student_count"], 0)
+        new_detail = self.client.get(reverse("academic:class_detail", args=[new_class.pk]))
+        self.assertEqual(new_detail.context["student_count"], 1)
+
+    def test_bursar_can_see_create_fee_structure_on_class_detail(self):
+        self.sign_in_as(User.Role.BURSAR)
+        resp = self.client.get(reverse("academic:class_detail", args=[self.classes[0].pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "+ Create Fee Structure")
+        self.assertNotContains(resp, "Edit Class")
+
 
 class AnonymousAccessTests(TestCase):
     """No screen in this app is public."""

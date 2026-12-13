@@ -10,7 +10,7 @@ The reverse drops the predicates from these tables but leaves the policy and
 predicate functions intact (they still protect all other tenant tables).
 """
 
-from django.db import migrations
+from django.db import connection, migrations
 
 ATTENDANCE_TABLES = [
     "class_attendance_registers",
@@ -59,6 +59,40 @@ def build_drop_predicates():
     return statements
 
 
+def apply_rls(apps, schema_editor):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            for table in ATTENDANCE_TABLES:
+                cursor.execute(
+                    f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY;\n'
+                    f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY;\n'
+                    f'DROP POLICY IF EXISTS tenant_isolation_{table} ON "{table}";\n'
+                    f'CREATE POLICY tenant_isolation_{table} ON "{table}"\n'
+                    f"    FOR ALL\n"
+                    f"    USING (institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint)\n"
+                    f"    WITH CHECK (institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint);"
+                )
+    elif connection.vendor == "microsoft":
+        with connection.cursor() as cursor:
+            for stmt in build_add_predicates():
+                cursor.execute(stmt)
+
+
+def revert_rls(apps, schema_editor):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            for table in ATTENDANCE_TABLES:
+                cursor.execute(
+                    f'DROP POLICY IF EXISTS tenant_isolation_{table} ON "{table}";\n'
+                    f'ALTER TABLE "{table}" NO FORCE ROW LEVEL SECURITY;\n'
+                    f'ALTER TABLE "{table}" DISABLE ROW LEVEL SECURITY;'
+                )
+    elif connection.vendor == "microsoft":
+        with connection.cursor() as cursor:
+            for stmt in build_drop_predicates():
+                cursor.execute(stmt)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -68,8 +102,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(
-            sql=build_add_predicates(),
-            reverse_sql=build_drop_predicates(),
-        ),
+        migrations.RunPython(apply_rls, revert_rls),
     ]

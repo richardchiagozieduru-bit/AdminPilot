@@ -34,6 +34,7 @@ from django.views.generic import (
 
 from academic.models import Class, ClassStatus, Session, Term
 from core.mixins import RoleRequiredMixin, TenantScopedQuerysetMixin
+from core.permissions import has_module_access
 from core.services import write_audit_log
 
 from .forms import StudentForm
@@ -60,7 +61,7 @@ def current_enrollment(student):
     return (
         StudentEnrollment.objects.filter(student=student)
         .select_related("klass", "session", "term")
-        .order_by("-enrolled_at")
+        .order_by("-enrolled_at", "-pk")
         .first()
     )
 
@@ -129,7 +130,7 @@ class StudentListView(RoleRequiredMixin, TenantScopedQuerysetMixin, ListView):
         # A student's current class is their latest enrollment. A correlated
         # subquery keeps the whole list to one query instead of one per row.
         latest = StudentEnrollment.objects.filter(student=OuterRef("pk")).order_by(
-            "-enrolled_at"
+            "-enrolled_at", "-pk"
         )
         queryset = queryset.annotate(
             current_class_id=Subquery(latest.values("klass_id")[:1]),
@@ -141,9 +142,9 @@ class StudentListView(RoleRequiredMixin, TenantScopedQuerysetMixin, ListView):
             queryset = queryset.filter(status=status)
         # any other value (e.g. "all") intentionally applies no status filter
 
-        class_id = self.request.GET.get("class_id")
-        if class_id:
-            queryset = queryset.filter(current_class_id=class_id)
+        class_id = (self.request.GET.get("class_id") or "").strip()
+        if class_id and class_id.isdigit():
+            queryset = queryset.filter(current_class_id=int(class_id))
 
         query = self.request.GET.get("q", "").strip()
         if query:
@@ -192,6 +193,19 @@ class StudentCreateView(
     template_name = "students/student_form.html"
     module = "students"
     module_action = "manage"
+
+    def get_initial(self):
+        initial = super().get_initial()
+        klass_id = (self.request.GET.get("klass_id") or "").strip()
+        if klass_id.isdigit():
+            klass_obj = Class.objects.filter(
+                institution_id=self.request.institution_id,
+                pk=int(klass_id),
+                status=ClassStatus.ACTIVE,
+            ).first()
+            if klass_obj:
+                initial["klass"] = klass_obj
+        return initial
 
     def _require_current_term(self):
         self.current_session = Session.objects.filter(is_current=True).first()
@@ -299,7 +313,7 @@ class StudentEnrollmentsView(StudentProfileMixin):
         context["enrollments"] = (
             StudentEnrollment.objects.filter(student=self.object)
             .select_related("klass", "session", "term", "enrolled_by")
-            .order_by("-enrolled_at")
+            .order_by("-enrolled_at", "-pk")
         )
         return context
 
@@ -325,7 +339,7 @@ class StudentPaymentsView(StudentProfileMixin):
             assignment__student=self.object,
             status=PaymentStatus.REVERSED,
         )
-        needs_refresh = False
+        reversed_by_assignment = {}
         for pmt in reversed_pmts:
             c_used = (
                 pmt.credit_applied
@@ -333,32 +347,54 @@ class StudentPaymentsView(StudentProfileMixin):
                 else (pmt.amount if pmt.method == PaymentMethod.CREDIT else Decimal("0.00"))
             )
             if c_used > Decimal("0.00") and pmt.assignment_id:
-                has_offset = CreditTransaction.unscoped.filter(
-                    applied_to_assignment_id=pmt.assignment_id,
-                    amount__gt=Decimal("0.00"),
-                ).exists()
-                if not has_offset:
-                    CreditTransaction.unscoped.create(
-                        institution_id=pmt.institution_id,
-                        amount=c_used,
-                        applied_to_assignment_id=pmt.assignment_id,
+                reversed_by_assignment[pmt.assignment_id] = (
+                    reversed_by_assignment.get(pmt.assignment_id, Decimal("0.00")) + c_used
+                )
+
+        needs_refresh = False
+        if reversed_by_assignment:
+            from django.db.models import Sum
+
+            with transaction.atomic():
+                for aid, total_reversed_credit in reversed_by_assignment.items():
+                    existing_offset = (
+                        CreditTransaction.unscoped.filter(
+                            applied_to_assignment_id=aid,
+                            amount__gt=Decimal("0.00"),
+                        ).aggregate(total=Sum("amount"))["total"]
+                        or Decimal("0.00")
                     )
-                    CreditTransaction.unscoped.filter(
-                        source_payment=pmt,
-                        amount=Decimal("0.00"),
-                    ).delete()
-                    self.object.credit_balance = (self.object.credit_balance or Decimal("0.00")) + c_used
-                    self.object.save(update_fields=["credit_balance"])
-                    needs_refresh = True
+                    deficit = total_reversed_credit - existing_offset
+                    if deficit > Decimal("0.00"):
+                        CreditTransaction.unscoped.create(
+                            institution_id=self.request.institution_id,
+                            amount=deficit,
+                            applied_to_assignment_id=aid,
+                        )
+                        self.object.credit_balance = (
+                            self.object.credit_balance or Decimal("0.00")
+                        ) + deficit
+                        self.object.save(update_fields=["credit_balance"])
+                        needs_refresh = True
 
         if needs_refresh:
             self.object.refresh_from_db(fields=["credit_balance"])
             context["student"] = self.object
 
-        context["fee_assignments"] = (
+        fee_assignments = list(
             StudentFeeAssignment.unscoped.filter(student=self.object)
             .select_related("fee_structure", "fee_structure__klass", "fee_structure__term")
             .order_by("-created_at")
+        )
+        context["fee_assignments"] = fee_assignments
+        context["has_unpaid_assignments"] = any(
+            a.outstanding_balance > Decimal("0.00") for a in fee_assignments
+        )
+        context["can_manage_payments"] = has_module_access(
+            self.request.user, "payments", "manage"
+        )
+        context["can_manage_fees"] = has_module_access(
+            self.request.user, "fee_structures", "manage"
         )
         context["payments"] = (
             Payment.unscoped.filter(
@@ -398,7 +434,8 @@ class StudentAttendanceView(StudentProfileMixin):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         from academic.models import Term
-        from attendance.models import AttendanceRecord, AttendanceStatus
+        from attendance.models import AttendanceRecord
+        from attendance.services import get_student_attendance_summary
 
         all_terms = (
             Term.objects.filter(institution_id=self.request.institution_id)
@@ -429,30 +466,22 @@ class StudentAttendanceView(StudentProfileMixin):
             .order_by("-register__date", "-created_at")
         )
 
+        term_arg = None
         if active_term and active_term != "all":
             records_qs = records_qs.filter(register__term=active_term)
             context["selected_term"] = active_term
+            term_arg = active_term
         else:
             context["selected_term"] = "all"
 
-        total_days = records_qs.count()
-        days_present = records_qs.filter(status=AttendanceStatus.PRESENT).count()
-        days_absent = records_qs.filter(status=AttendanceStatus.ABSENT).count()
-        days_late = records_qs.filter(status=AttendanceStatus.LATE).count()
-        days_excused = records_qs.filter(status=AttendanceStatus.EXCUSED).count()
-        attendance_rate = (
-            round((days_present + days_late) / total_days * 100, 1)
-            if total_days > 0
-            else 0.0
-        )
-
+        summary = get_student_attendance_summary(student=self.object, term=term_arg)
         context["attendance_summary"] = {
-            "total_days": total_days,
-            "days_present": days_present,
-            "days_absent": days_absent,
-            "days_late": days_late,
-            "days_excused": days_excused,
-            "attendance_rate": attendance_rate,
+            "total_days": summary["total_days"],
+            "days_present": summary["present"],
+            "days_absent": summary["absent"],
+            "days_late": summary["late"],
+            "days_excused": summary["excused"],
+            "attendance_rate": summary["rate"],
         }
         context["attendance_records"] = records_qs[:100]
         return context
@@ -773,7 +802,7 @@ class StudentBulkDeleteView(RoleRequiredMixin, TenantScopedQuerysetMixin, View):
         total_payments = 0
 
         for student in students_qs:
-            latest_enrollment = student.enrollments.order_by("-enrolled_at").first()
+            latest_enrollment = student.enrollments.order_by("-enrolled_at", "-pk").first()
             class_name = latest_enrollment.klass.name if latest_enrollment and latest_enrollment.klass else "—"
 
             p_count = sum(assignment.payments.count() for assignment in student.fee_assignments.all())

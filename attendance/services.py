@@ -9,17 +9,36 @@ into a student × date grid that the template renders directly.
 """
 
 import calendar
-from collections import defaultdict
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
+from django.utils import timezone
 
 from academic.models import Session, Term
+from core.models import Institution
 from core.services import write_audit_log
 from students.models import Student, StudentEnrollment, StudentStatus
 
 from .models import AttendanceRecord, AttendanceStatus, ClassAttendanceRegister
+
+
+def get_institution_today(institution_id=None):
+    """Return today's date in the institution's configured timezone."""
+    if institution_id:
+        tz_name = (
+            Institution.objects.filter(pk=institution_id)
+            .values_list("timezone", flat=True)
+            .first()
+        )
+        if tz_name:
+            try:
+                return timezone.now().astimezone(ZoneInfo(tz_name)).date()
+            except ZoneInfoNotFoundError:
+                pass
+    return timezone.localdate()
 
 
 # --------------------------------------------------------------------------- #
@@ -35,9 +54,9 @@ def get_month_school_days(year, month):
     ]
 
 
-def get_current_week_days(year, month):
+def get_current_week_days(year, month, institution_id=None):
     """Return the Mon-Fri dates of the current week within the given month."""
-    today = date.today()
+    today = get_institution_today(institution_id)
     # Monday of the current week
     monday = today - timedelta(days=today.weekday())
     week_days = []
@@ -48,18 +67,36 @@ def get_current_week_days(year, month):
     return week_days
 
 
-def get_current_school_day(ref_date=None):
+def get_current_school_day(ref_date=None, institution_id=None):
     """Return the most appropriate school day (Mon-Fri) for a given date.
 
     If the date is Saturday or Sunday, returns the preceding Friday.
     """
     if ref_date is None:
-        ref_date = date.today()
+        ref_date = get_institution_today(institution_id)
     if ref_date.weekday() == 5:  # Saturday
         return ref_date - timedelta(days=1)
     elif ref_date.weekday() == 6:  # Sunday
         return ref_date - timedelta(days=2)
     return ref_date
+
+
+def _get_enrolled_student_ids(klass, current_session, current_term):
+    """Return distinct active student IDs enrolled in `klass` for the current term."""
+    enrollment_filter = {
+        "klass": klass,
+        "student__status": StudentStatus.ACTIVE,
+    }
+    if current_session:
+        enrollment_filter["session"] = current_session
+    if current_term:
+        enrollment_filter["term"] = current_term
+
+    return list(
+        StudentEnrollment.objects.filter(**enrollment_filter)
+        .values_list("student_id", flat=True)
+        .distinct()
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -68,7 +105,7 @@ def get_current_school_day(ref_date=None):
 def get_class_monthly_matrix(*, institution_id, klass, year, month, active_date=None):
     """Build the attendance matrix for one class for one month."""
     school_days = get_month_school_days(year, month)
-    today = date.today()
+    today = get_institution_today(institution_id)
     current_school_day = get_current_school_day(today)
 
     if active_date is None:
@@ -86,47 +123,37 @@ def get_class_monthly_matrix(*, institution_id, klass, year, month, active_date=
             active_date = school_days[0] if school_days else None
 
     # Get the current session and term for context
-    current_session = Session.unscoped.filter(
-        institution_id=institution_id, is_current=True
-    ).first()
-    current_term = Term.unscoped.filter(
-        institution_id=institution_id, is_current=True
-    ).first()
-
-    # All active enrolled students in this class for the current session/term
-    enrollment_filter = {
-        "institution_id": institution_id,
-        "klass": klass,
-        "student__status": StudentStatus.ACTIVE,
-    }
-    if current_session:
-        enrollment_filter["session"] = current_session
-    if current_term:
-        enrollment_filter["term"] = current_term
-
-    student_ids = (
-        StudentEnrollment.unscoped.filter(**enrollment_filter)
-        .values_list("student_id", flat=True)
-        .distinct()
-    )
-    students = list(
-        Student.unscoped.filter(
-            id__in=student_ids, institution_id=institution_id
-        ).order_by("last_name", "first_name")
-    )
+    current_session = Session.objects.filter(is_current=True).first()
+    current_term = Term.objects.filter(is_current=True).first()
+    if current_session is None or current_term is None:
+        raise ValidationError(
+            "Please configure a current academic session and term before recording attendance."
+        )
 
     # All existing registers for this class/month
-    registers_qs = ClassAttendanceRegister.unscoped.filter(
-        institution_id=institution_id,
+    registers_qs = ClassAttendanceRegister.objects.filter(
         klass=klass,
         date__year=year,
         date__month=month,
     )
     registers_by_date = {r.date: r for r in registers_qs}
 
+    # All active enrolled students in this class + any students with existing attendance rows in this month
+    enrolled_ids = set(_get_enrolled_student_ids(klass, current_session, current_term))
+    recorded_ids = set(
+        AttendanceRecord.objects.filter(register__in=registers_qs).values_list(
+            "student_id", flat=True
+        )
+    )
+    students = list(
+        Student.objects.filter(id__in=(enrolled_ids | recorded_ids)).order_by(
+            "last_name", "first_name"
+        )
+    )
+
     # All records for those registers, keyed by (register_id, student_id)
     register_ids = [r.id for r in registers_qs]
-    records_qs = AttendanceRecord.unscoped.filter(
+    records_qs = AttendanceRecord.objects.filter(
         register_id__in=register_ids
     ).select_related("student")
     records_lookup = {}
@@ -158,7 +185,7 @@ def get_class_monthly_matrix(*, institution_id, klass, year, month, active_date=
                 "status": record.status if record else "",
                 "status_display": record.get_status_display() if record else "",
                 "remark": record.remark if record else "",
-                "is_today": d == date.today(),
+                "is_today": d == today,
                 "is_active_day": d == active_date,
             })
 
@@ -210,7 +237,7 @@ def get_class_monthly_matrix(*, institution_id, klass, year, month, active_date=
         {
             "date": d,
             "date_str": d.isoformat(),
-            "is_today": d == date.today(),
+            "is_today": d == today,
             "is_active_day": d == active_date,
             **daily_totals[d],
         }
@@ -235,21 +262,22 @@ def get_class_monthly_matrix(*, institution_id, klass, year, month, active_date=
 # --------------------------------------------------------------------------- #
 @transaction.atomic
 def save_daily_attendance_for_class(
-    *, institution_id, klass, date_obj, records_data, actor, notes="", ip_address=None
+    *, institution_id, klass, date_obj, records_data, actor, notes=None, ip_address=None
 ):
-    """Atomically save/update attendance for one class on one date.
+    """Atomically save/update/unmark attendance for one class on one date.
 
     `records_data` is a list of dicts:
       [{"student_id": int, "status": str, "remark": str}, ...]
+    Pass status="" to unmark (delete) a student's record for that day.
     """
-    current_session = Session.unscoped.filter(
-        institution_id=institution_id, is_current=True
-    ).first()
-    current_term = Term.unscoped.filter(
-        institution_id=institution_id, is_current=True
-    ).first()
+    current_session = Session.objects.filter(is_current=True).first()
+    current_term = Term.objects.filter(is_current=True).first()
+    if current_session is None or current_term is None:
+        raise ValidationError(
+            "Please configure a current academic session and term before recording attendance."
+        )
 
-    register, created = ClassAttendanceRegister.unscoped.get_or_create(
+    register, created = ClassAttendanceRegister.objects.get_or_create(
         institution_id=institution_id,
         klass=klass,
         date=date_obj,
@@ -257,28 +285,79 @@ def save_daily_attendance_for_class(
             "session": current_session,
             "term": current_term,
             "taken_by": actor,
-            "notes": notes,
+            "notes": notes or "",
         },
     )
     if not created:
+        update_fields = ["taken_by", "updated_at"]
         register.taken_by = actor
-        if notes:
+        if notes is not None:
             register.notes = notes
-        register.save(update_fields=["taken_by", "notes", "updated_at"])
+            update_fields.append("notes")
+        register.save(update_fields=update_fields)
+
+    valid_statuses = set(AttendanceStatus.values)
+    enrolled_ids = set(_get_enrolled_student_ids(klass, current_session, current_term))
+    existing_by_student = {
+        rec.student_id: rec
+        for rec in AttendanceRecord.objects.filter(register=register)
+    }
+    allowed_student_ids = enrolled_ids | set(existing_by_student.keys())
+
+    to_delete_ids = []
+    to_create = []
+    to_update = []
+    now = timezone.now()
 
     for entry in records_data:
-        student_id = entry["student_id"]
-        status = entry["status"]
-        remark = entry.get("remark", "")
+        try:
+            student_id = int(entry["student_id"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValidationError("Invalid student identifier.") from exc
 
-        AttendanceRecord.unscoped.update_or_create(
-            register=register,
-            student_id=student_id,
-            defaults={
-                "institution_id": institution_id,
-                "status": status,
-                "remark": remark,
-            },
+        if student_id not in allowed_student_ids:
+            raise ValidationError(
+                f"Student {student_id} is not enrolled in {klass.name}."
+            )
+
+        status = (entry.get("status") or "").strip()
+        if status and status not in valid_statuses:
+            raise ValidationError(f"Invalid attendance status: {status}")
+
+        remark = (entry.get("remark") or "")[:255]
+
+        if not status:
+            if student_id in existing_by_student:
+                to_delete_ids.append(student_id)
+            continue
+
+        existing = existing_by_student.get(student_id)
+        if existing is None:
+            new_rec = AttendanceRecord(
+                institution_id=institution_id,
+                register=register,
+                student_id=student_id,
+                status=status,
+                remark=remark,
+            )
+            to_create.append(new_rec)
+            existing_by_student[student_id] = new_rec
+        else:
+            if existing.status != status or existing.remark != remark:
+                existing.status = status
+                existing.remark = remark
+                existing.updated_at = now
+                to_update.append(existing)
+
+    if to_delete_ids:
+        AttendanceRecord.objects.filter(
+            register=register, student_id__in=to_delete_ids
+        ).delete()
+    if to_create:
+        AttendanceRecord.objects.bulk_create(to_create)
+    if to_update:
+        AttendanceRecord.objects.bulk_update(
+            to_update, ["status", "remark", "updated_at"]
         )
 
     register.refresh_counts()
@@ -290,7 +369,7 @@ def save_daily_attendance_for_class(
         summary=(
             f"Attendance recorded for {klass.name} on {date_obj} — "
             f"{register.present_count}P / {register.absent_count}A / "
-            f"{register.late_count}L ({register.attendance_rate}%)"
+            f"{register.late_count}L / {register.excused_count}E ({register.attendance_rate}%)"
         ),
         target_type="ClassAttendanceRegister",
         target_id=str(register.pk),
@@ -308,31 +387,16 @@ def mark_all_present_for_class(
     *, institution_id, klass, date_obj, actor, ip_address=None
 ):
     """One-click: set all enrolled students to Present for the given date."""
-    current_session = Session.unscoped.filter(
-        institution_id=institution_id, is_current=True
-    ).first()
-    current_term = Term.unscoped.filter(
-        institution_id=institution_id, is_current=True
-    ).first()
+    current_session = Session.objects.filter(is_current=True).first()
+    current_term = Term.objects.filter(is_current=True).first()
+    if current_session is None or current_term is None:
+        raise ValidationError(
+            "Please configure a current academic session and term before recording attendance."
+        )
 
-    # Get enrolled students
-    enrollment_filter = {
-        "institution_id": institution_id,
-        "klass": klass,
-        "student__status": StudentStatus.ACTIVE,
-    }
-    if current_session:
-        enrollment_filter["session"] = current_session
-    if current_term:
-        enrollment_filter["term"] = current_term
+    student_ids = _get_enrolled_student_ids(klass, current_session, current_term)
 
-    student_ids = (
-        StudentEnrollment.unscoped.filter(**enrollment_filter)
-        .values_list("student_id", flat=True)
-        .distinct()
-    )
-
-    register, _ = ClassAttendanceRegister.unscoped.get_or_create(
+    register, created = ClassAttendanceRegister.objects.get_or_create(
         institution_id=institution_id,
         klass=klass,
         date=date_obj,
@@ -342,16 +406,43 @@ def mark_all_present_for_class(
             "taken_by": actor,
         },
     )
+    if not created:
+        register.taken_by = actor
+        register.save(update_fields=["taken_by", "updated_at"])
+
+    existing_by_student = {
+        rec.student_id: rec
+        for rec in AttendanceRecord.objects.filter(
+            register=register, student_id__in=student_ids
+        )
+    }
+    to_create = []
+    to_update = []
+    now = timezone.now()
 
     for sid in student_ids:
-        AttendanceRecord.unscoped.update_or_create(
-            register=register,
-            student_id=sid,
-            defaults={
-                "institution_id": institution_id,
-                "status": AttendanceStatus.PRESENT,
-                "remark": "",
-            },
+        existing = existing_by_student.get(sid)
+        if existing is None:
+            to_create.append(
+                AttendanceRecord(
+                    institution_id=institution_id,
+                    register=register,
+                    student_id=sid,
+                    status=AttendanceStatus.PRESENT,
+                    remark="",
+                )
+            )
+        elif existing.status != AttendanceStatus.PRESENT or existing.remark != "":
+            existing.status = AttendanceStatus.PRESENT
+            existing.remark = ""
+            existing.updated_at = now
+            to_update.append(existing)
+
+    if to_create:
+        AttendanceRecord.objects.bulk_create(to_create)
+    if to_update:
+        AttendanceRecord.objects.bulk_update(
+            to_update, ["status", "remark", "updated_at"]
         )
 
     register.refresh_counts()
@@ -380,14 +471,13 @@ def clear_daily_attendance_for_class(
     *, institution_id, klass, date_obj, actor, ip_address=None
 ):
     """Reset / unmark all student attendance records for one class on one date."""
-    register = ClassAttendanceRegister.unscoped.filter(
-        institution_id=institution_id,
+    register = ClassAttendanceRegister.objects.filter(
         klass=klass,
         date=date_obj,
     ).first()
 
     if register:
-        AttendanceRecord.unscoped.filter(register=register).delete()
+        AttendanceRecord.objects.filter(register=register).delete()
         register.refresh_counts()
 
         write_audit_log(
@@ -407,12 +497,11 @@ def clear_daily_attendance_for_class(
 # Student attendance summary
 # --------------------------------------------------------------------------- #
 def get_student_attendance_summary(*, student, session=None, term=None):
-    """Compute a student's attendance statistics.
+    """Compute a student's attendance statistics in a single aggregate query.
 
     Returns:
       {"present": int, "absent": int, "late": int, "excused": int,
-       "total_days": int, "rate": float,
-       "recent_absences": [...]}
+       "total_days": int, "rate": float, "recent_absences": [...]}
     """
     filters = {"student": student}
     if session:
@@ -420,18 +509,26 @@ def get_student_attendance_summary(*, student, session=None, term=None):
     if term:
         filters["register__term"] = term
 
-    records = AttendanceRecord.unscoped.filter(**filters).select_related("register")
+    records = AttendanceRecord.objects.filter(**filters)
+    counts = records.aggregate(
+        total=Count("id"),
+        present=Count("id", filter=Q(status=AttendanceStatus.PRESENT)),
+        absent=Count("id", filter=Q(status=AttendanceStatus.ABSENT)),
+        late=Count("id", filter=Q(status=AttendanceStatus.LATE)),
+        excused=Count("id", filter=Q(status=AttendanceStatus.EXCUSED)),
+    )
 
-    present = records.filter(status=AttendanceStatus.PRESENT).count()
-    absent = records.filter(status=AttendanceStatus.ABSENT).count()
-    late = records.filter(status=AttendanceStatus.LATE).count()
-    excused = records.filter(status=AttendanceStatus.EXCUSED).count()
-    total_days = present + absent + late + excused
-    rate = round((present + late) / total_days * 100, 1) if total_days > 0 else 0
+    present = counts["present"] or 0
+    absent = counts["absent"] or 0
+    late = counts["late"] or 0
+    excused = counts["excused"] or 0
+    total_days = counts["total"] or 0
+    rate = round((present + late) / total_days * 100, 1) if total_days > 0 else 0.0
 
     # Recent absences/late for the history display
     recent = (
-        records.filter(status__in=[AttendanceStatus.ABSENT, AttendanceStatus.LATE])
+        records.select_related("register")
+        .filter(status__in=[AttendanceStatus.ABSENT, AttendanceStatus.LATE])
         .order_by("-register__date")[:10]
     )
     recent_absences = [

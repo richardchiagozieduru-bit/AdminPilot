@@ -19,7 +19,7 @@ Payment list (docs/03_Views_and_Endpoints.md: /payments/?date_from=&date_to=&met
       </p>
     </div>
     <div class="quick-actions" style="display:flex; gap:var(--space-2); align-items:center; flex-wrap:wrap;">
-      <a class="btn btn--secondary" href="{% url 'billing:payment_export_csv' %}?date_from={{ selected_date_from|urlencode }}&date_to={{ selected_date_to|urlencode }}&class_id={{ selected_class_id|urlencode }}&session_id={{ selected_session_id|urlencode }}&term_id={{ selected_term_id|urlencode }}&method={{ selected_method|urlencode }}&status={{ selected_status|urlencode }}&q={{ selected_q|urlencode }}">
+      <a class="btn btn--secondary" href="{% url 'billing:payment_export_csv' %}?date_from={{ selected_date_from|urlencode }}&date_to={{ selected_date_to|urlencode }}&class_id={{ selected_class_id|urlencode }}&session_id={{ selected_session_id|urlencode }}&term_id={{ selected_term_id|urlencode }}&fee_structure_id={{ selected_fee_structure_id|urlencode }}&method={{ selected_method|urlencode }}&status={{ selected_status|urlencode }}&q={{ selected_q|urlencode }}">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
           <polyline points="7 10 12 15 17 10"></polyline>
@@ -201,12 +201,12 @@ Payment list (docs/03_Views_and_Endpoints.md: /payments/?date_from=&date_to=&met
     <nav class="quick-actions" aria-label="Pagination">
       {% if page_obj.has_previous %}
         <a class="btn btn--secondary"
-           href="?page={{ page_obj.previous_page_number }}&date_from={{ selected_date_from|urlencode }}&date_to={{ selected_date_to|urlencode }}&class_id={{ selected_class_id|urlencode }}&session_id={{ selected_session_id|urlencode }}&term_id={{ selected_term_id|urlencode }}&method={{ selected_method|urlencode }}&status={{ selected_status|urlencode }}&q={{ selected_q|urlencode }}">Previous</a>
+           href="?page={{ page_obj.previous_page_number }}&date_from={{ selected_date_from|urlencode }}&date_to={{ selected_date_to|urlencode }}&class_id={{ selected_class_id|urlencode }}&session_id={{ selected_session_id|urlencode }}&term_id={{ selected_term_id|urlencode }}&fee_structure_id={{ selected_fee_structure_id|urlencode }}&method={{ selected_method|urlencode }}&status={{ selected_status|urlencode }}&q={{ selected_q|urlencode }}">Previous</a>
       {% endif %}
       <span class="page-header__sub">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
       {% if page_obj.has_next %}
         <a class="btn btn--secondary"
-           href="?page={{ page_obj.next_page_number }}&date_from={{ selected_date_from|urlencode }}&date_to={{ selected_date_to|urlencode }}&class_id={{ selected_class_id|urlencode }}&session_id={{ selected_session_id|urlencode }}&term_id={{ selected_term_id|urlencode }}&method={{ selected_method|urlencode }}&status={{ selected_status|urlencode }}&q={{ selected_q|urlencode }}">Next</a>
+           href="?page={{ page_obj.next_page_number }}&date_from={{ selected_date_from|urlencode }}&date_to={{ selected_date_to|urlencode }}&class_id={{ selected_class_id|urlencode }}&session_id={{ selected_session_id|urlencode }}&term_id={{ selected_term_id|urlencode }}&fee_structure_id={{ selected_fee_structure_id|urlencode }}&method={{ selected_method|urlencode }}&status={{ selected_status|urlencode }}&q={{ selected_q|urlencode }}">Next</a>
       {% endif %}
     </nav>
   {% endif %}

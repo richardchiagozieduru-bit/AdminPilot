@@ -9,15 +9,17 @@ import logging
 from django.contrib import messages
 from django.contrib.auth import login, views as auth_views
 from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
-from django.utils.http import urlsafe_base64_decode
+from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_decode
 from django.views.generic import FormView, ListView, TemplateView
 
 from core.middleware import auth_lookup_context, institution_db_context
 from core.mixins import RoleRequiredMixin
+from core.services import write_audit_log
 
 from .forms import (
     DirectTeacherCreateForm,
@@ -130,7 +132,17 @@ class InstitutionPasswordResetConfirmView(auth_views.PasswordResetConfirmView):
 
     def form_valid(self, form):
         with institution_db_context(self.user.institution_id):
-            return super().form_valid(form)
+            response = super().form_valid(form)
+            write_audit_log(
+                institution_id=self.user.institution_id,
+                actor=self.user,
+                action="user.password_reset",
+                summary=f"Reset password for {self.user.full_name}",
+                target_type="User",
+                target_id=str(self.user.pk),
+                ip_address=self.request.META.get("REMOTE_ADDR"),
+            )
+            return response
 
 
 class InstitutionPasswordResetCompleteView(auth_views.PasswordResetCompleteView):
@@ -153,6 +165,16 @@ class UserListView(RoleRequiredMixin, ListView):
         return User.objects.filter(
             institution_id=self.request.institution_id
         ).order_by("role", "full_name")
+
+    def get_context_data(self, **kwargs):
+        from academic.models import Class, ClassStatus
+
+        context = super().get_context_data(**kwargs)
+        context["classes"] = Class.objects.filter(
+            institution_id=self.request.institution_id,
+            status=ClassStatus.ACTIVE,
+        ).order_by("order", "name")
+        return context
 
 
 class UserInviteView(RoleRequiredMixin, FormView):
@@ -213,8 +235,12 @@ class UserAcceptInviteView(FormView):
         try:
             with auth_lookup_context():
                 uid = urlsafe_base64_decode(uidb64).decode()
-                user = User.objects.get(pk=uid)
-                if not user.is_active and default_token_generator.check_token(user, token):
+                user = User.objects.select_related("institution").get(pk=uid)
+                if (
+                    not user.is_active
+                    and user.institution.is_active_tenant
+                    and default_token_generator.check_token(user, token)
+                ):
                     return user
         except Exception:
             pass
@@ -251,12 +277,17 @@ class UserUpdateView(RoleRequiredMixin, FormView):
     module = "users"
     module_action = "manage"
 
-    def dispatch(self, request, *args, **kwargs):
+    def check_access(self, request):
+        blocked = super().check_access(request)
+        if blocked is not None:
+            return blocked
         self.target_user = get_object_or_404(
             User.objects.filter(institution_id=request.institution_id),
-            pk=kwargs["pk"],
+            pk=self.kwargs["pk"],
         )
-        return super().dispatch(request, *args, **kwargs)
+        if self.target_user.is_owner:
+            raise PermissionDenied("The Owner account cannot be edited.")
+        return None
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -291,7 +322,7 @@ class UserUpdateView(RoleRequiredMixin, FormView):
 class DirectTeacherCreateView(RoleRequiredMixin, FormView):
     """`/settings/users/direct-create/` — Directly create an active teacher/staff account.
 
-    Accessible to Owner and Administrator (module="users", module_action="manage").
+    Accessible to Owner (module="users", module_action="manage").
     Supports both standard HTML form post and AJAX/JSON requests (for modals).
     """
 
@@ -342,7 +373,6 @@ class DirectTeacherCreateView(RoleRequiredMixin, FormView):
                 "user_id": user.pk,
                 "full_name": user.full_name,
                 "email": user.email,
-                "password": data["password"],
                 "assigned_class_id": assigned_cls.pk if assigned_cls else None,
                 "assigned_class_name": assigned_cls.name if assigned_cls else None,
             })
@@ -354,7 +384,11 @@ class DirectTeacherCreateView(RoleRequiredMixin, FormView):
         messages.success(self.request, msg)
 
         next_url = self.request.GET.get("next") or self.request.POST.get("next")
-        if next_url:
+        if next_url and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={self.request.get_host()},
+            require_https=self.request.is_secure(),
+        ):
             return redirect(next_url)
         return redirect("accounts:user_list")
 

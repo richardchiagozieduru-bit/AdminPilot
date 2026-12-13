@@ -281,6 +281,17 @@ class DirectTeacherCreateForm(AccessibleFormMixin, forms.Form):
                 status="active",
             ).order_by("order", "name")
 
+    def clean_full_name(self):
+        name = (self.cleaned_data.get("full_name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Enter the teacher's full name.")
+        return name
+
+    def clean_password(self):
+        password = self.cleaned_data.get("password") or ""
+        password_validation.validate_password(password)
+        return password
+
     def clean_email(self):
         email = self.cleaned_data["email"].strip()
         with auth_lookup_context():

@@ -50,7 +50,7 @@ their own actions and not at a broken log.
             </tr>
           {% empty %}
             <tr>
-              <td colspan="5" class="table__empty">Nothing recorded yet.</td>
+              <td colspan="{% if scope_is_own_only %}4{% else %}5{% endif %}" class="table__empty">Nothing recorded yet.</td>
             </tr>
           {% endfor %}
         </tbody>

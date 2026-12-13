@@ -56,6 +56,16 @@ class InstitutionUserRequiredMixin:
             )
             return redirect("accounts:login")
 
+        if not user.is_active:
+            from django.contrib.auth import logout
+
+            logout(request)
+            messages.error(
+                request,
+                "Your account has been disabled. Please contact your school administrator.",
+            )
+            return redirect("accounts:login")
+
         return None
 
     def dispatch(self, request, *args, **kwargs):

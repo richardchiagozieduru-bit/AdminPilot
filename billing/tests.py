@@ -1074,7 +1074,7 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
         with self.in_school():
             # Initial structure with Tuition 20,000
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="Primary 1 Fees",
                 klass=self.klass_a,
                 session=self.session,
@@ -1112,7 +1112,7 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
         """Verify customizing a fee assignment is blocked if payments exist."""
         with self.in_school():
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="Primary 1 Fees",
                 klass=self.klass_a,
                 session=self.session,
@@ -1121,14 +1121,15 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
                 actor=self.owner,
             )
             assignment = StudentFeeAssignment.objects.get(fee_structure=struct, student=self.student_a)
-            self.sign_in_owner()
 
-            # Before payment, customization page loads fine (200)
-            url = reverse("billing:fee_assignment_customize", kwargs={"pk": assignment.pk})
-            resp = self.client.get(url)
-            self.assertEqual(resp.status_code, 200)
+        self.sign_in_owner()
+        # Before payment, customization page loads fine (200)
+        url = reverse("billing:fee_assignment_customize", kwargs={"pk": assignment.pk})
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
 
-            # Record a payment
+        # Record a payment
+        with self.in_school():
             record_payment(
                 assignment=assignment,
                 amount=Decimal("10000.00"),
@@ -1137,20 +1138,19 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
                 actor=self.owner,
             )
 
-            # After payment, customization should redirect to student payment history with error
-            resp_after = self.client.get(url)
-            self.assertEqual(resp_after.status_code, 302)
-            self.assertIn(reverse("students:payments", kwargs={"pk": self.student_a.pk}), resp_after.url)
+        # After payment, customization should redirect to student payment history with error
+        resp_after = self.client.get(url)
+        self.assertEqual(resp_after.status_code, 302)
+        self.assertIn(reverse("students:payments", kwargs={"pk": self.student_a.pk}), resp_after.url)
 
     def test_credit_apply_view_reflects_in_student_payments_and_general_list(self):
         """Applying credit creates a formal Payment that displays in the student profile and /payments/ list."""
         with self.in_school():
-            self.sign_in_owner()
             self.student_a.credit_balance = Decimal("15000.00")
             self.student_a.save(update_fields=["credit_balance"])
 
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="JSS-1 First Term Package",
                 klass=self.klass_a,
                 session=self.session,
@@ -1160,44 +1160,46 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
             )
             assignment = StudentFeeAssignment.objects.get(fee_structure=struct, student=self.student_a)
 
-            # Apply credit via the POST endpoint
-            url = reverse("billing:student_credit_apply", kwargs={"pk": self.student_a.pk})
-            resp = self.client.post(url, {
-                "assignment": assignment.pk,
-                "amount": "15000.00",
-            }, follow=True)
-            self.assertEqual(resp.status_code, 200)
+        self.sign_in_owner()
+        # Apply credit via the POST endpoint
+        url = reverse("billing:student_credit_apply", kwargs={"pk": self.student_a.pk})
+        resp = self.client.post(url, {
+            "assignment": assignment.pk,
+            "amount": "15000.00",
+        }, follow=True)
+        self.assertEqual(resp.status_code, 200)
 
+        with self.in_school():
             # Payment record must exist
             payment = Payment.objects.filter(assignment=assignment, method=PaymentMethod.CREDIT).first()
             self.assertIsNotNone(payment)
             self.assertEqual(payment.amount, Decimal("15000.00"))
+            receipt_number = payment.receipt.receipt_number
 
-            # Check student payments view renders Term, Student Credit, and Receipt
-            student_payments_url = reverse("students:payments", kwargs={"pk": self.student_a.pk})
-            s_resp = self.client.get(student_payments_url)
-            self.assertEqual(s_resp.status_code, 200)
-            self.assertContains(s_resp, "Student Credit")
-            self.assertContains(s_resp, self.term.name)
-            self.assertContains(s_resp, payment.receipt.receipt_number)
+        # Check student payments view renders Term, Student Credit, and Receipt
+        student_payments_url = reverse("students:payments", kwargs={"pk": self.student_a.pk})
+        s_resp = self.client.get(student_payments_url)
+        self.assertEqual(s_resp.status_code, 200)
+        self.assertContains(s_resp, "Student Credit")
+        self.assertContains(s_resp, self.term.name)
+        self.assertContains(s_resp, receipt_number)
 
-            # Check general payments list (/payments/) renders Term and Student Credit
-            list_url = reverse("billing:payment_list")
-            l_resp = self.client.get(list_url)
-            self.assertEqual(l_resp.status_code, 200)
-            self.assertContains(l_resp, "Student Credit")
-            self.assertContains(l_resp, self.term.name)
-            self.assertContains(l_resp, payment.receipt.receipt_number)
+        # Check general payments list (/payments/) renders Term and Student Credit
+        list_url = reverse("billing:payment_list")
+        l_resp = self.client.get(list_url)
+        self.assertEqual(l_resp.status_code, 200)
+        self.assertContains(l_resp, "Student Credit")
+        self.assertContains(l_resp, self.term.name)
+        self.assertContains(l_resp, receipt_number)
 
     def test_split_tender_payment_and_receipt_rendering(self):
         """Split-tender payment (e.g. Cash + Credit) renders unified tender breakdown in payment detail and receipt."""
         with self.in_school():
-            self.sign_in_owner()
             self.student_a.credit_balance = Decimal("10000.00")
             self.student_a.save(update_fields=["credit_balance"])
 
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="First Term Comprehensive Fee",
                 klass=self.klass_a,
                 session=self.session,
@@ -1219,33 +1221,33 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
             self.assertEqual(applied, Decimal("10000.00"))
             self.assertEqual(payment.total_settled, Decimal("35000.00"))
 
-            # Check payment detail view
-            pay_url = reverse("billing:payment_detail", kwargs={"pk": payment.pk})
-            p_resp = self.client.get(pay_url)
-            self.assertEqual(p_resp.status_code, 200)
-            self.assertContains(p_resp, "35000.00")
-            self.assertContains(p_resp, "Tender Breakdown")
-            self.assertContains(p_resp, "25000.00")
-            self.assertContains(p_resp, "10000.00")
+        self.sign_in_owner()
+        # Check payment detail view
+        pay_url = reverse("billing:payment_detail", kwargs={"pk": payment.pk})
+        p_resp = self.client.get(pay_url)
+        self.assertEqual(p_resp.status_code, 200)
+        self.assertContains(p_resp, "35000.00")
+        self.assertContains(p_resp, "Tender Breakdown")
+        self.assertContains(p_resp, "25000.00")
+        self.assertContains(p_resp, "10000.00")
 
-            # Check receipt detail view
-            rec_url = reverse("billing:receipt_detail", kwargs={"pk": receipt.pk})
-            r_resp = self.client.get(rec_url)
-            self.assertEqual(r_resp.status_code, 200)
-            self.assertContains(r_resp, "35000.00")
-            self.assertContains(r_resp, "Applied Student Credit")
-            self.assertContains(r_resp, "10000.00")
+        # Check receipt detail view
+        rec_url = reverse("billing:receipt_detail", kwargs={"pk": receipt.pk})
+        r_resp = self.client.get(rec_url)
+        self.assertEqual(r_resp.status_code, 200)
+        self.assertContains(r_resp, "35000.00")
+        self.assertContains(r_resp, "Applied Student Credit")
+        self.assertContains(r_resp, "10000.00")
 
     def test_student_detail_rendering_after_credit_payment_reversal(self):
         """Reversed credit payment displays settled amount, proper method badge (⚡ Student Credit),
         and the fee package displays outstanding balance instead of Paid in Full."""
         with self.in_school():
-            self.sign_in_owner()
             self.student_a.credit_balance = Decimal("20000.00")
             self.student_a.save(update_fields=["credit_balance"])
 
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="Second Term Senior Package",
                 klass=self.klass_a,
                 session=self.session,
@@ -1272,28 +1274,28 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
                 actor=self.owner,
             )
 
-            # Check student payments tab
-            student_payments_url = reverse("students:payments", kwargs={"pk": self.student_a.pk})
-            resp = self.client.get(student_payments_url)
-            self.assertEqual(resp.status_code, 200)
+        self.sign_in_owner()
+        # Check student payments tab
+        student_payments_url = reverse("students:payments", kwargs={"pk": self.student_a.pk})
+        resp = self.client.get(student_payments_url)
+        self.assertEqual(resp.status_code, 200)
 
-            # Method must show ⚡ Student Credit without "+ ⚡ Credit"
-            self.assertContains(resp, "⚡ Student Credit")
-            self.assertNotContains(resp, "+ ⚡ Credit")
+        # Method must show ⚡ Student Credit without "+ ⚡ Credit"
+        self.assertContains(resp, "⚡ Student Credit")
+        self.assertNotContains(resp, "+ ⚡ Credit")
 
-            # Fee assignment must show outstanding balance and NOT Paid in Full
-            self.assertNotContains(resp, "Paid in Full")
+        # Fee assignment must show outstanding balance and NOT Paid in Full
+        self.assertNotContains(resp, "Paid in Full")
 
     def test_student_payments_view_self_heals_unreconciled_reversed_payment(self):
         """If a payment was previously reversed without restoring credit or offsetting the fee assignment,
         visiting the student payments view self-heals both the student credit balance and fee assignment balance."""
         with self.in_school():
-            self.sign_in_owner()
             self.student_a.credit_balance = Decimal("20000.00")
             self.student_a.save(update_fields=["credit_balance"])
 
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="Second Term Senior Package",
                 klass=self.klass_a,
                 session=self.session,
@@ -1320,31 +1322,32 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
             self.student_a.refresh_from_db()
             self.assertEqual(self.student_a.credit_balance, Decimal("0.00"))
 
-            # Now visit the student payments view
-            student_payments_url = reverse("students:payments", kwargs={"pk": self.student_a.pk})
-            resp = self.client.get(student_payments_url)
-            self.assertEqual(resp.status_code, 200)
+        self.sign_in_owner()
+        # Now visit the student payments view
+        student_payments_url = reverse("students:payments", kwargs={"pk": self.student_a.pk})
+        resp = self.client.get(student_payments_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "20000.00")
+        self.assertNotContains(resp, "Paid in Full")
 
+        with self.in_school():
             # Self-heal must have restored student credit balance to 20,000
             self.student_a.refresh_from_db()
             self.assertEqual(self.student_a.credit_balance, Decimal("20000.00"))
-            self.assertContains(resp, "20000.00")
 
             # Self-heal must have reset the fee assignment so it is NOT Paid in Full
             assignment.refresh_from_db()
             self.assertEqual(assignment.outstanding_balance, Decimal("20000.00"))
             self.assertFalse(assignment.is_paid_in_full)
-            self.assertNotContains(resp, "Paid in Full")
 
     def test_receipt_detail_rendering_credit_payment(self):
         """Receipt detail page renders pure credit payment as ⚡ Student Credit without cash label."""
         with self.in_school():
-            self.sign_in_owner()
             self.student_a.credit_balance = Decimal("15000.00")
             self.student_a.save(update_fields=["credit_balance"])
 
             struct = create_fee_structure(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 name="Third Term Fee Package",
                 klass=self.klass_a,
                 session=self.session,
@@ -1363,13 +1366,45 @@ class MasterFeePackageAndCustomReceiptTests(ApprovedSchoolTestCase):
                 apply_credit=True,
             )
 
-            # Receipt URL
-            receipt_url = reverse("billing:receipt_detail", kwargs={"pk": receipt.pk})
-            resp = self.client.get(receipt_url)
-            self.assertEqual(resp.status_code, 200)
+        self.sign_in_owner()
+        # Receipt URL
+        receipt_url = reverse("billing:receipt_detail", kwargs={"pk": receipt.pk})
+        resp = self.client.get(receipt_url)
+        self.assertEqual(resp.status_code, 200)
 
-            # Should contain ⚡ Student Credit and not 'Cash + Student Credit'
-            self.assertContains(resp, "⚡ Student Credit")
-            self.assertNotContains(resp, "Cash +")
-            self.assertContains(resp, "15000.00")
+        # Should contain ⚡ Student Credit and not 'Cash + Student Credit'
+        self.assertContains(resp, "⚡ Student Credit")
+        self.assertNotContains(resp, "Cash +")
+        self.assertContains(resp, "15000.00")
+
+    def test_deposit_amount_on_partial_fee_payment_creates_credit(self):
+        """Partial current-term fee payment + advance deposit records credit and keeps balances exact."""
+        with self.in_school():
+            struct = create_fee_structure(
+                institution_id=self.institution.pk,
+                name="Partial Plus Deposit Package",
+                klass=self.klass_a,
+                session=self.session,
+                term=self.term,
+                items=[{"name": "Tuition", "amount": Decimal("50000.00"), "is_mandatory": True}],
+                actor=self.owner,
+            )
+            assignment = StudentFeeAssignment.objects.get(
+                fee_structure=struct, student=self.student_a
+            )
+
+            payment, receipt, credit_applied, credit_created = record_payment(
+                assignment=assignment,
+                amount=Decimal("45000.00"),
+                deposit_amount=Decimal("25000.00"),
+                payment_date=datetime.date.today(),
+                method=PaymentMethod.TRANSFER,
+                actor=self.owner,
+            )
+            self.assertEqual(credit_created, Decimal("25000.00"))
+            self.student_a.refresh_from_db()
+            self.assertEqual(self.student_a.credit_balance, Decimal("25000.00"))
+            assignment.refresh_from_db()
+            self.assertEqual(assignment.total_paid, Decimal("20000.00"))
+            self.assertEqual(assignment.outstanding_balance, Decimal("30000.00"))
 

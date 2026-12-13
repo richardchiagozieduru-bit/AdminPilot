@@ -42,6 +42,10 @@ def approve_institution(institution, reviewer):
     )
     if institution.status == Institution.Status.APPROVED:
         raise ApprovalError(f"{institution.name} is already approved.")
+    if institution.status != Institution.Status.PENDING:
+        raise ApprovalError(
+            f"{institution.name} cannot be approved from {institution.get_status_display()} status."
+        )
 
     institution.status = Institution.Status.APPROVED
     institution.reviewed_by = reviewer
@@ -92,6 +96,10 @@ def reject_institution(institution, reviewer, reason):
         raise ApprovalError(
             f"{institution.name} is already approved. Rejecting an approved "
             f"institution is not supported."
+        )
+    if institution.status != Institution.Status.PENDING:
+        raise ApprovalError(
+            f"{institution.name} cannot be rejected from {institution.get_status_display()} status."
         )
 
     institution.status = Institution.Status.REJECTED

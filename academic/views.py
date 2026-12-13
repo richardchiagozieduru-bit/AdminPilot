@@ -28,8 +28,9 @@ from django.views.generic import (
 )
 
 from core.mixins import AuditedFormMixin, RoleRequiredMixin, TenantScopedQuerysetMixin
+from core.permissions import has_module_access
 from core.services import write_audit_log
-from students.models import StudentStatus
+from students.models import StudentEnrollment, StudentStatus
 
 from .forms import ClassForm, SessionForm, TermForm
 from .models import Class, ClassStatus, Session, Term
@@ -64,16 +65,26 @@ class ClassListView(RoleRequiredMixin, TenantScopedQuerysetMixin, ListView):
             # so the queryset is not annotated and shows 0.
             return queryset
 
-        return queryset.annotate(
-            student_count=Count(
-                "enrollments__student",
-                filter=Q(
-                    enrollments__session=session,
-                    enrollments__student__status=StudentStatus.ACTIVE,
-                ),
-                distinct=True,
+        classes_list = list(queryset)
+        latest_class_by_student = {}
+        for student_id, klass_id in (
+            StudentEnrollment.objects.filter(
+                session=session,
+                student__status=StudentStatus.ACTIVE,
             )
-        )
+            .order_by("student_id", "-enrolled_at", "-pk")
+            .values_list("student_id", "klass_id")
+        ):
+            if student_id not in latest_class_by_student:
+                latest_class_by_student[student_id] = klass_id
+
+        counts_by_class = {}
+        for klass_id in latest_class_by_student.values():
+            counts_by_class[klass_id] = counts_by_class.get(klass_id, 0) + 1
+
+        for klass in classes_list:
+            klass.student_count = counts_by_class.get(klass.pk, 0)
+        return classes_list
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -110,26 +121,27 @@ class ClassDetailView(RoleRequiredMixin, TenantScopedQuerysetMixin, DetailView):
         current_session = Session.objects.filter(
             institution_id=self.request.institution_id, is_current=True
         ).first()
+        if not current_session and current_term:
+            current_session = current_term.session
 
-        enrollment_filter = Q(
-            institution_id=self.request.institution_id,
-            klass=klass,
-            student__status=StudentStatus.ACTIVE,
-        )
-        if current_session:
-            enrollment_filter &= Q(session=current_session)
-
-        enrollments = (
-            StudentEnrollment.unscoped.filter(enrollment_filter)
-            .select_related("student", "session", "term")
-            .order_by("student__last_name", "student__first_name")
-        )
-        seen_student_ids = set()
         unique_enrollments = []
-        for enr in enrollments:
-            if enr.student_id not in seen_student_ids:
-                seen_student_ids.add(enr.student_id)
-                unique_enrollments.append(enr)
+        if current_session:
+            latest_by_student = {}
+            for enr in (
+                StudentEnrollment.unscoped.filter(
+                    institution_id=self.request.institution_id,
+                    student__status=StudentStatus.ACTIVE,
+                    session=current_session,
+                )
+                .select_related("student", "session", "term")
+                .order_by("student_id", "-enrolled_at", "-pk")
+            ):
+                if enr.student_id not in latest_by_student:
+                    latest_by_student[enr.student_id] = enr
+            unique_enrollments = sorted(
+                (enr for enr in latest_by_student.values() if enr.klass_id == klass.pk),
+                key=lambda e: (e.student.last_name or "", e.student.first_name or ""),
+            )
 
         context["enrollments"] = unique_enrollments
         context["student_count"] = len(unique_enrollments)
@@ -143,6 +155,9 @@ class ClassDetailView(RoleRequiredMixin, TenantScopedQuerysetMixin, DetailView):
             .order_by("-created_at")
         )
         context["can_manage"] = self.can_manage()
+        context["can_manage_fees"] = has_module_access(
+            self.request.user, "fee_structures", "manage"
+        )
         return context
 
 
@@ -154,6 +169,13 @@ class ClassFormKwargsMixin:
         kwargs = super().get_form_kwargs()
         kwargs["institution_id"] = self.request.institution_id
         return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["can_create_teacher"] = has_module_access(
+            self.request.user, "users", "manage"
+        )
+        return context
 
 
 class ClassCreateView(
@@ -321,12 +343,18 @@ class ClassDeleteView(RoleRequiredMixin, TenantScopedQuerysetMixin, View):
         klass = self.get_object()
         enrollment_count = klass.enrollments.count()
         fee_structure_count = klass.fee_structures.count()
-        is_deletable = (enrollment_count == 0 and fee_structure_count == 0)
+        attendance_register_count = klass.attendance_registers.count()
+        is_deletable = (
+            enrollment_count == 0
+            and fee_structure_count == 0
+            and attendance_register_count == 0
+        )
 
         context = {
             "klass": klass,
             "enrollment_count": enrollment_count,
             "fee_structure_count": fee_structure_count,
+            "attendance_register_count": attendance_register_count,
             "is_deletable": is_deletable,
         }
         return render(request, self.template_name, context)
@@ -336,12 +364,14 @@ class ClassDeleteView(RoleRequiredMixin, TenantScopedQuerysetMixin, View):
         class_name = klass.name
         enrollment_count = klass.enrollments.count()
         fee_structure_count = klass.fee_structures.count()
+        attendance_register_count = klass.attendance_registers.count()
 
-        if enrollment_count > 0 or fee_structure_count > 0:
+        if enrollment_count > 0 or fee_structure_count > 0 or attendance_register_count > 0:
             messages.error(
                 request,
                 f"Cannot delete class “{class_name}” because it has "
-                f"{enrollment_count} student enrollment(s) and {fee_structure_count} fee structure(s). "
+                f"{enrollment_count} student enrollment(s), {fee_structure_count} fee structure(s), "
+                f"and {attendance_register_count} attendance register(s). "
                 f"Deactivate the class instead to preserve historical records.",
             )
             return redirect("academic:class_detail", pk=klass.pk)
@@ -392,9 +422,9 @@ class AcademicStructureView(RoleRequiredMixin, TemplateView):
         if open_form and "open_form" not in context:
             context["open_form"] = open_form
 
-        if new_session_id:
+        if new_session_id and new_session_id.isdigit():
             new_session = Session.objects.filter(
-                institution_id=self.request.institution_id, pk=new_session_id
+                institution_id=self.request.institution_id, pk=int(new_session_id)
             ).first()
             if new_session:
                 context["new_session"] = new_session
@@ -493,11 +523,15 @@ class AcademicStructureView(RoleRequiredMixin, TemplateView):
         return redirect("academic:structure")
 
     def mark_current_term(self, request):
+        term_id = (request.POST.get("term_id") or "").strip()
+        if not term_id.isdigit():
+            messages.error(request, "Invalid term selected.")
+            return redirect("academic:structure")
         term = get_object_or_404(
             Term.objects.filter(institution_id=request.institution_id).select_related(
                 "session"
             ),
-            pk=request.POST.get("term_id"),
+            pk=int(term_id),
         )
         set_current_term(
             request.institution_id,
@@ -509,9 +543,13 @@ class AcademicStructureView(RoleRequiredMixin, TemplateView):
         return redirect("academic:structure")
 
     def mark_current_session(self, request):
+        session_id = (request.POST.get("session_id") or "").strip()
+        if not session_id.isdigit():
+            messages.error(request, "Invalid session selected.")
+            return redirect("academic:structure")
         session = get_object_or_404(
             Session.objects.filter(institution_id=request.institution_id),
-            pk=request.POST.get("session_id"),
+            pk=int(session_id),
         )
         set_current_session(
             request.institution_id,

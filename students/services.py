@@ -267,10 +267,23 @@ def delete_student(
         CreditTransaction.unscoped.filter(applied_to_assignment=assignment).delete()
         assignment.delete()
 
-    # 2. Cleanly delete student enrollments
+    # 2. Cleanly delete attendance records & refresh register counts
+    from attendance.models import AttendanceRecord, ClassAttendanceRegister
+
+    att_records = AttendanceRecord.unscoped.filter(
+        institution_id=institution_id, student=student
+    )
+    affected_register_ids = list(
+        att_records.values_list("register_id", flat=True).distinct()
+    )
+    att_records.delete()
+    for reg in ClassAttendanceRegister.unscoped.filter(pk__in=affected_register_ids):
+        reg.refresh_counts()
+
+    # 3. Cleanly delete student enrollments
     student.enrollments.all().delete()
 
-    # 3. Cleanly delete student profile
+    # 4. Cleanly delete student profile
     student.delete()
 
     write_audit_log(
@@ -359,13 +372,26 @@ def bulk_delete_students(
     payments.delete()
     assignments.delete()
 
-    # 2. Cleanly delete enrollments
+    # 2. Cleanly delete attendance records & refresh register counts
+    from attendance.models import AttendanceRecord, ClassAttendanceRegister
+
+    att_records = AttendanceRecord.unscoped.filter(
+        institution_id=institution_id, student_id__in=student_pks
+    )
+    affected_register_ids = list(
+        att_records.values_list("register_id", flat=True).distinct()
+    )
+    att_records.delete()
+    for reg in ClassAttendanceRegister.unscoped.filter(pk__in=affected_register_ids):
+        reg.refresh_counts()
+
+    # 3. Cleanly delete enrollments
     StudentEnrollment.unscoped.filter(
         institution_id=institution_id,
         student_id__in=student_pks,
     ).delete()
 
-    # 3. Cleanly delete student profiles
+    # 4. Cleanly delete student profiles
     Student.unscoped.filter(
         institution_id=institution_id,
         pk__in=student_pks,
@@ -388,10 +414,11 @@ def bulk_delete_students(
 # --------------------------------------------------------------------------- #
 # Bulk import functions
 # --------------------------------------------------------------------------- #
-def _safe_sheet_title(name):
+def _safe_sheet_title(name, fallback="Class"):
     for char in _ILLEGAL_SHEET_CHARS:
         name = name.replace(char, " ")
-    return name.strip()[:31]
+    cleaned = name.strip()[:31]
+    return cleaned or fallback[:31]
 
 
 def _active_classes(institution_id):
@@ -402,13 +429,30 @@ def _active_classes(institution_id):
     )
 
 
+def _class_sheet_entries(institution_id):
+    """Return [(klass, unique_sheet_title), ...] avoiding empty or 31-char collisions."""
+    used_lower = set()
+    entries = []
+    for klass in _active_classes(institution_id):
+        base = _safe_sheet_title(klass.name, fallback=f"Class {klass.pk}")
+        title = base
+        suffix_num = 2
+        while title.casefold() in used_lower:
+            suffix = f" ({suffix_num})"
+            title = f"{base[: 31 - len(suffix)].rstrip()}{suffix}"
+            suffix_num += 1
+        used_lower.add(title.casefold())
+        entries.append((klass, title))
+    return entries
+
+
 def build_import_template(institution):
     workbook = Workbook()
     workbook.remove(workbook.active)
 
     header_font = Font(bold=True)
-    for klass in _active_classes(institution.pk):
-        sheet = workbook.create_sheet(title=_safe_sheet_title(klass.name))
+    for _klass, sheet_title in _class_sheet_entries(institution.pk):
+        sheet = workbook.create_sheet(title=sheet_title)
         sheet.append(IMPORT_HEADERS)
         for cell in sheet[1]:
             cell.font = header_font
@@ -540,8 +584,8 @@ def stage_upload(
         ) from exc
 
     class_by_title = {
-        _safe_sheet_title(klass.name).casefold(): klass
-        for klass in _active_classes(institution.pk)
+        title.casefold(): klass
+        for klass, title in _class_sheet_entries(institution.pk)
     }
 
     batch = BulkImportBatch.unscoped.create(
@@ -556,7 +600,7 @@ def stage_upload(
     existing = _existing_student_keys(institution.pk)
 
     for sheet in workbook.worksheets:
-        klass = class_by_title.get(_safe_sheet_title(sheet.title).casefold())
+        klass = class_by_title.get(_safe_sheet_title(sheet.title, fallback="").casefold())
         rows = sheet.iter_rows(min_row=2, values_only=True)
         for offset, values in enumerate(rows, start=2):
             if _row_is_blank(values):
@@ -579,9 +623,10 @@ def commit_import(*, batch, actor=None, ip_address=None):
 
     institution = Institution.objects.get(pk=batch.institution_id)
     class_by_title = {
-        _safe_sheet_title(klass.name).casefold(): klass
-        for klass in _active_classes(institution.pk)
+        title.casefold(): klass
+        for klass, title in _class_sheet_entries(institution.pk)
     }
+    existing_keys = _existing_student_keys(institution.pk)
 
     rows = list(
         BulkImportRow.unscoped.filter(
@@ -593,9 +638,13 @@ def commit_import(*, batch, actor=None, ip_address=None):
 
     created = 0
     for row in rows:
-        klass = class_by_title.get(_safe_sheet_title(row.sheet_name).casefold())
+        klass = class_by_title.get(_safe_sheet_title(row.sheet_name, fallback="").casefold())
         if klass is None:
             continue
+        key = (row.first_name.casefold(), row.last_name.casefold(), row.date_of_birth)
+        if key in existing_keys:
+            continue
+        existing_keys.add(key)
 
         student = Student.unscoped.create(
             institution_id=institution.pk,

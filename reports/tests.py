@@ -215,3 +215,107 @@ class Phase7ReportsTests(ApprovedSchoolTestCase):
         resp = self.client.get(reverse("reports:fee_intelligence"))
         self.assertEqual(resp.status_code, 200)
 
+    def test_fee_intelligence_filters_by_method_date_and_student_and_csv_parity(self):
+        from billing.models import PaymentMethod, StudentFeeAssignment
+        from billing.services import create_fee_structure, record_payment
+
+        student2 = self.enroll_a_student(
+            self.klass, self.session, self.term, admission_suffix="000002"
+        )
+        with self.in_school():
+            structure = create_fee_structure(
+                institution_id=self.institution.pk,
+                name="Filtering Test Structure",
+                klass=self.klass,
+                session=self.session,
+                term=self.term,
+                items=[{"name": "Uniform", "amount": Decimal("20000.00"), "is_mandatory": True}],
+                actor=self.owner,
+            )
+            a1 = StudentFeeAssignment.unscoped.get(student=self.student, fee_structure=structure)
+            a2 = StudentFeeAssignment.unscoped.get(student=student2, fee_structure=structure)
+            record_payment(
+                assignment=a1,
+                amount=Decimal("20000.00"),
+                payment_date=datetime.date(2026, 9, 10),
+                method=PaymentMethod.TRANSFER,
+                actor=self.owner,
+            )
+            record_payment(
+                assignment=a2,
+                amount=Decimal("10000.00"),
+                payment_date=datetime.date(2026, 9, 20),
+                method=PaymentMethod.CASH,
+                actor=self.owner,
+            )
+
+        self.sign_in_owner()
+        url = reverse("reports:fee_intelligence")
+        export_url = reverse("reports:fee_intelligence_export")
+
+        # Filter by method=cash -> only student2, collected = 10000.00
+        resp_cash = self.client.get(url, {"fee_item_name": "Uniform", "method": "cash"})
+        self.assertEqual(resp_cash.status_code, 200)
+        self.assertEqual(resp_cash.context["total_students"], 1)
+        self.assertEqual(resp_cash.context["total_collected"], Decimal("10000.00"))
+        self.assertContains(resp_cash, student2.admission_number)
+        self.assertNotContains(resp_cash, self.student.admission_number)
+
+        # CSV export applies the exact same filter
+        csv_cash = self.client.get(export_url, {"fee_item_name": "Uniform", "method": "cash"})
+        csv_text = csv_cash.content.decode("utf-8")
+        self.assertIn(student2.admission_number, csv_text)
+        self.assertNotIn(self.student.admission_number, csv_text)
+
+        # Filter by date_from -> only student2 (2026-09-20)
+        resp_date = self.client.get(url, {"fee_item_name": "Uniform", "date_from": "2026-09-15"})
+        self.assertEqual(resp_date.context["total_students"], 1)
+        self.assertEqual(resp_date.context["total_collected"], Decimal("10000.00"))
+
+        # Filter by student admission number
+        resp_q = self.client.get(url, {"fee_item_name": "Uniform", "q": student2.admission_number})
+        self.assertEqual(resp_q.context["total_students"], 1)
+        self.assertContains(resp_q, student2.admission_number)
+
+        # term_id=all stays "all" and includes missing PaymentMethod choices (card/cheque/other)
+        resp_all = self.client.get(url, {"fee_item_name": "Uniform", "term_id": "all"})
+        self.assertEqual(resp_all.context["selected_term_id"], "all")
+        self.assertContains(resp_all, 'value="card"')
+        self.assertContains(resp_all, 'value="cheque"')
+        self.assertContains(resp_all, 'value="other"')
+
+    def test_fee_intelligence_does_not_double_count_reversed_credit_payment(self):
+        from billing.models import StudentFeeAssignment
+        from billing.services import apply_student_credit, create_fee_structure, reverse_payment
+        from reports.services import get_fee_intelligence_data
+
+        with self.in_school():
+            self.student.credit_balance = Decimal("20000.00")
+            self.student.save(update_fields=["credit_balance"])
+            struct = create_fee_structure(
+                institution_id=self.institution.pk,
+                name="Reversed Credit Check",
+                klass=self.klass,
+                session=self.session,
+                term=self.term,
+                items=[{"name": "Science Lab", "amount": Decimal("20000.00"), "is_mandatory": True}],
+                actor=self.owner,
+            )
+            a = StudentFeeAssignment.unscoped.get(student=self.student, fee_structure=struct)
+            _, pmt, _ = apply_student_credit(
+                student=self.student,
+                assignment=a,
+                amount=Decimal("20000.00"),
+                actor=self.owner,
+            )
+            reverse_payment(payment=pmt, reason="Misapplied", actor=self.owner)
+
+            intel = get_fee_intelligence_data(
+                institution_id=self.institution.pk,
+                fee_item_name="Science Lab",
+            )
+            self.assertEqual(intel["total_collected"], Decimal("0.00"))
+            self.assertEqual(intel["total_outstanding"], Decimal("20000.00"))
+            self.assertEqual(intel["student_rows"][0]["item_status"], "unpaid")
+
+

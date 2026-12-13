@@ -292,8 +292,11 @@ class UserManagementAndPermissionTests(ApprovedSchoolTestCase):
     def test_staff_role_has_no_access_to_any_module(self):
         self.sign_in_as("Staff")
 
+        dashboard_resp = self.client.get(reverse("core:dashboard"))
+        self.assertEqual(dashboard_resp.status_code, 302)
+        self.assertIn("/attendance/", dashboard_resp.url)
+
         for url_name in [
-            "core:dashboard",
             "academic:class_list",
             "students:list",
             "billing:fee_structure_list",
@@ -312,8 +315,7 @@ class UserManagementAndPermissionTests(ApprovedSchoolTestCase):
 
     def test_owner_direct_create_teacher_success(self):
         self.sign_in_owner()
-        session, term, classes = self.configure_school()
-        target_class = classes[0]
+        target_class = self.classes[0]
 
         post_data = {
             "full_name": "Grace Adebayo",
@@ -357,7 +359,7 @@ class UserManagementAndPermissionTests(ApprovedSchoolTestCase):
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["full_name"], "Samuel Okon")
         self.assertEqual(data["email"], "samuel@sunrise.example")
-        self.assertEqual(data["password"], "Welcome@2026")
+        self.assertNotIn("password", data)
 
     def test_non_owner_cannot_direct_create_teacher(self):
         self.sign_in_as("Administrator")
@@ -370,3 +372,52 @@ class UserManagementAndPermissionTests(ApprovedSchoolTestCase):
             },
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_disabled_user_with_active_session_is_evicted_on_next_request(self):
+        self.add_staff(User.Role.ADMINISTRATOR, "admin.evict@sunrise.example")
+        self.sign_in_with("admin.evict@sunrise.example")
+
+        # Session works while active
+        resp_ok = self.client.get(reverse("core:dashboard"))
+        self.assertEqual(resp_ok.status_code, 200)
+
+        with self.in_school():
+            admin_user = User.objects.get(email="admin.evict@sunrise.example")
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            update_user_role_and_status(
+                user=admin_user,
+                role=User.Role.ADMINISTRATOR,
+                is_active=False,
+                actor=owner,
+            )
+
+        # Next request with existing session cookie must log out & redirect to login
+        resp_evicted = self.client.get(reverse("core:dashboard"))
+        self.assertEqual(resp_evicted.status_code, 302)
+        self.assertIn(reverse("accounts:login"), resp_evicted.url)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_owner_cannot_edit_or_demote_self_via_user_update(self):
+        from django.core.exceptions import ValidationError
+        from accounts.services import update_user_role_and_status
+
+        with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            with self.assertRaises(ValidationError):
+                update_user_role_and_status(
+                    user=owner,
+                    role=User.Role.STAFF,
+                    is_active=False,
+                    actor=owner,
+                )
+
+        self.sign_in_owner()
+        resp = self.client.post(
+            reverse("accounts:user_edit", kwargs={"pk": owner.pk}),
+            {"role": User.Role.ADMINISTRATOR, "is_active": False},
+        )
+        self.assertEqual(resp.status_code, 403)
+        with self.in_school():
+            owner.refresh_from_db()
+            self.assertEqual(owner.role, User.Role.OWNER)
+            self.assertTrue(owner.is_active)

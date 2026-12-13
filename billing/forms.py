@@ -72,6 +72,16 @@ class FeeStructureForm(forms.ModelForm):
                 institution_id=institution_id
             ).order_by("session__start_date", "start_date")
 
+    def clean(self):
+        cleaned = super().clean()
+        session = cleaned.get("session")
+        term = cleaned.get("term")
+        if session and term and term.session_id != session.pk:
+            self.add_error(
+                "term", "The selected term does not belong to the selected session."
+            )
+        return cleaned
+
 
 class MasterFeePackageForm(forms.ModelForm):
     class Meta:
@@ -148,6 +158,16 @@ class ApplyPackageToClassesForm(forms.Form):
             self.fields["classes"].queryset = Class.objects.filter(
                 institution_id=institution_id, status=ClassStatus.ACTIVE
             ).order_by("order", "name")
+
+    def clean(self):
+        cleaned = super().clean()
+        session = cleaned.get("session")
+        term = cleaned.get("term")
+        if session and term and term.session_id != session.pk:
+            self.add_error(
+                "term", "The selected term does not belong to the selected session."
+            )
+        return cleaned
 
 
 class FeeStructureItemForm(forms.ModelForm):

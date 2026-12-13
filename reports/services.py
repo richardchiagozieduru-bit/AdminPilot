@@ -9,7 +9,8 @@ import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Prefetch, Q, Sum
+from django.http import Http404
 from django.utils import timezone
 
 from academic.models import Class, ClassStatus, Term
@@ -93,8 +94,10 @@ def get_income_report_data(
         # Default: current term or active session
         period = "term"
         current_term = Term.objects.filter(institution_id=institution_id, is_current=True).first()
-        if term_id:
-            current_term = Term.objects.filter(institution_id=institution_id, pk=term_id).first()
+        if term_id and str(term_id).strip().isdigit():
+            current_term = Term.objects.filter(
+                institution_id=institution_id, pk=int(str(term_id).strip())
+            ).first()
         if current_term:
             start_date = current_term.start_date
             end_date = current_term.end_date
@@ -114,7 +117,10 @@ def get_income_report_data(
         "recorded_by",
     ).order_by("-payment_date", "-created_at")
 
-    total_collected = payments_qs.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    total_collected = (
+        payments_qs.exclude(method="credit").aggregate(total=Sum("amount"))["total"]
+        or Decimal("0.00")
+    )
     cash_total = payments_qs.filter(method="cash").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     transfer_total = payments_qs.filter(method="transfer").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     pos_total = payments_qs.filter(method="pos").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -150,10 +156,10 @@ def get_outstanding_fees_data(
         "fee_structure__term",
     )
 
-    if class_id:
-        assignments = assignments.filter(fee_structure__klass_id=class_id)
-    if term_id:
-        assignments = assignments.filter(fee_structure__term_id=term_id)
+    if class_id and str(class_id).strip().isdigit():
+        assignments = assignments.filter(fee_structure__klass_id=int(str(class_id).strip()))
+    if term_id and str(term_id).strip().isdigit():
+        assignments = assignments.filter(fee_structure__term_id=int(str(term_id).strip()))
 
     # Outstanding items are those where amount_due > total_paid
     # Outstanding balance is computed property, filter on assignments with remaining balance
@@ -175,7 +181,10 @@ def get_outstanding_fees_data(
 # --------------------------------------------------------------------------- #
 def get_student_payment_history_data(*, institution_id, student_id):
     """Retrieve comprehensive billing statement for a single student."""
-    student = Student.unscoped.get(institution_id=institution_id, pk=student_id)
+    try:
+        student = Student.unscoped.get(institution_id=institution_id, pk=student_id)
+    except Student.DoesNotExist:
+        raise Http404("Student not found.")
 
     assignments = StudentFeeAssignment.unscoped.filter(
         institution_id=institution_id,
@@ -196,7 +205,10 @@ def get_student_payment_history_data(*, institution_id, student_id):
     ).order_by("-payment_date", "-created_at")
 
     total_billed = sum(a.amount_due for a in assignments)
-    total_paid = sum(p.amount for p in payments if p.status == PaymentStatus.ACTIVE)
+    total_paid = sum(
+        (p.total_settled for p in payments if p.status == PaymentStatus.ACTIVE),
+        Decimal("0.00"),
+    )
     total_outstanding = sum(a.outstanding_balance for a in assignments)
 
     return {
@@ -239,8 +251,8 @@ def get_class_summary_data(
         status=ClassStatus.ACTIVE,
     ).order_by("order", "name")
 
-    if class_id:
-        classes_qs = classes_qs.filter(pk=class_id)
+    if class_id and str(class_id).strip().isdigit():
+        classes_qs = classes_qs.filter(pk=int(str(class_id).strip()))
 
     summaries = []
     grand_billed = Decimal("0.00")
@@ -252,8 +264,8 @@ def get_class_summary_data(
             institution_id=institution_id,
             fee_structure__klass=klass,
         )
-        if term_id:
-            assignments = assignments.filter(fee_structure__term_id=term_id)
+        if term_id and str(term_id).strip().isdigit():
+            assignments = assignments.filter(fee_structure__term_id=int(str(term_id).strip()))
 
         student_count = assignments.values("student").distinct().count()
         total_billed = assignments.aggregate(total=Sum("amount_due"))["total"] or Decimal("0.00")
@@ -291,6 +303,144 @@ def get_class_summary_data(
 # --------------------------------------------------------------------------- #
 # 5. Fee Intelligence & Payment Analytics
 # --------------------------------------------------------------------------- #
+def _parse_filter_date(val):
+    if not val:
+        return None
+    if isinstance(val, datetime.date):
+        return val
+    try:
+        return datetime.date.fromisoformat(str(val).strip())
+    except ValueError:
+        return None
+
+
+def _compute_prefetched_item_breakdown(assignment):
+    """Pure read-only computation of item breakdown using prefetched relations."""
+    from billing.models import PaymentMethod, StudentFeeItem
+
+    active_payments = list(assignment.payments.all())
+    fee_item_paid_map = {}
+    student_item_paid_map = {}
+    deposit_allocated = Decimal("0.00")
+    credit_payments = Decimal("0.00")
+    total_settled_sum = Decimal("0.00")
+    credited_back_sum = Decimal("0.00")
+
+    for payment in active_payments:
+        total_settled_sum += payment.total_settled or Decimal("0.00")
+        if payment.credit_applied and payment.credit_applied > Decimal("0.00"):
+            credit_payments += payment.credit_applied
+        elif payment.method == PaymentMethod.CREDIT:
+            credit_payments += payment.amount or Decimal("0.00")
+        for src_ct in payment.credit_transactions.all():
+            credited_back_sum += src_ct.amount or Decimal("0.00")
+        for alloc in payment.allocations.all():
+            amt = alloc.amount or Decimal("0.00")
+            if alloc.fee_item_id:
+                fee_item_paid_map[alloc.fee_item_id] = (
+                    fee_item_paid_map.get(alloc.fee_item_id, Decimal("0.00")) + amt
+                )
+            elif alloc.student_fee_item_id:
+                student_item_paid_map[alloc.student_fee_item_id] = (
+                    student_item_paid_map.get(alloc.student_fee_item_id, Decimal("0.00")) + amt
+                )
+            else:
+                deposit_allocated += amt
+
+    net_applied_credits = sum(
+        ((ct.amount or Decimal("0.00")) for ct in assignment.applied_credits.all()),
+        Decimal("0.00"),
+    )
+    applied_credits_total = abs(net_applied_credits) if net_applied_credits < 0 else Decimal("0.00")
+    legacy_applied_credits = max(Decimal("0.00"), applied_credits_total - credit_payments)
+    total_allocated = (
+        sum(fee_item_paid_map.values(), Decimal("0.00"))
+        + sum(student_item_paid_map.values(), Decimal("0.00"))
+        + deposit_allocated
+    )
+    total_active_paid = (total_settled_sum - credited_back_sum) + legacy_applied_credits
+    remaining_unallocated = max(Decimal("0.00"), total_active_paid - total_allocated)
+
+    student_items = list(assignment.items.all())
+    if student_items:
+        item_list = [
+            (s_item.fee_structure_item_id or s_item.pk, s_item.name, s_item.amount, s_item.is_included, s_item)
+            for s_item in student_items
+        ]
+    else:
+        item_list = [
+            (item.pk, item.name, item.amount, True, item)
+            for item in assignment.fee_structure.items.all()
+        ]
+
+    breakdown = []
+    for item_key, item_name, billed, is_included, raw_item in item_list:
+        if not is_included:
+            continue
+
+        if isinstance(raw_item, StudentFeeItem):
+            if raw_item.fee_structure_item_id:
+                direct_paid = fee_item_paid_map.get(raw_item.fee_structure_item_id, Decimal("0.00")) + student_item_paid_map.get(raw_item.pk, Decimal("0.00"))
+            else:
+                direct_paid = student_item_paid_map.get(raw_item.pk, Decimal("0.00"))
+        else:
+            direct_paid = fee_item_paid_map.get(raw_item.pk, Decimal("0.00"))
+
+        fallback_applied = Decimal("0.00")
+        if remaining_unallocated > 0:
+            needed = max(Decimal("0.00"), billed - direct_paid)
+            fallback_applied = min(needed, remaining_unallocated)
+            remaining_unallocated -= fallback_applied
+
+        total_item_paid = direct_paid + fallback_applied
+        remaining = max(Decimal("0.00"), billed - total_item_paid)
+
+        if total_item_paid >= billed and billed > 0:
+            status = "paid"
+        elif total_item_paid > 0:
+            status = "partial"
+        else:
+            status = "unpaid"
+
+        breakdown.append({
+            "fee_item": raw_item,
+            "fee_item_id": item_key,
+            "name": item_name,
+            "billed": billed,
+            "paid": total_item_paid,
+            "remaining": remaining,
+            "status": status,
+        })
+    return breakdown, active_payments
+
+
+def _payment_contribution_for_item(payment, raw_item, item_paid_total):
+    """Return amount a payment contributed to `raw_item`, plus whether it applies."""
+    from billing.models import StudentFeeItem
+
+    allocs = list(payment.allocations.all())
+    if not allocs:
+        # Legacy payment with no item allocations — applies only if item received payments
+        return (payment.amount or Decimal("0.00")) if item_paid_total > 0 else Decimal("0.00"), item_paid_total > 0
+
+    matched = Decimal("0.00")
+    has_match = False
+    if isinstance(raw_item, StudentFeeItem):
+        target_s_id = raw_item.pk
+        target_f_id = raw_item.fee_structure_item_id
+        for alloc in allocs:
+            if alloc.student_fee_item_id == target_s_id or (target_f_id and alloc.fee_item_id == target_f_id):
+                matched += alloc.amount or Decimal("0.00")
+                has_match = True
+    else:
+        target_f_id = raw_item.pk
+        for alloc in allocs:
+            if alloc.fee_item_id == target_f_id:
+                matched += alloc.amount or Decimal("0.00")
+                has_match = True
+    return matched, has_match
+
+
 def get_fee_intelligence_data(
     *,
     institution_id,
@@ -302,27 +452,32 @@ def get_fee_intelligence_data(
     date_from=None,
     date_to=None,
     method=None,
+    student_query=None,
 ):
     """Calculates item-level billing, collection, and outstanding metrics for a specific fee component.
-    
+
     Powers the Fee Intelligence & Item Analytics report.
     """
     from billing.models import (
         FeeStructureItem,
-        PaymentItemAllocation,
+        Payment,
         PaymentStatus,
         StudentFeeAssignment,
         StudentFeeItem,
     )
 
+    parsed_date_from = _parse_filter_date(date_from)
+    parsed_date_to = _parse_filter_date(date_to)
+    has_payment_filter = bool(method or parsed_date_from or parsed_date_to)
+
     # 1. Discover all distinct fee item names across the school
     fs_items = (
-        FeeStructureItem.unscoped.filter(fee_structure__institution_id=institution_id)
+        FeeStructureItem.objects.filter(fee_structure__institution_id=institution_id)
         .values_list("name", flat=True)
         .distinct()
     )
     s_items = (
-        StudentFeeItem.unscoped.filter(institution_id=institution_id)
+        StudentFeeItem.objects.filter(institution_id=institution_id)
         .values_list("name", flat=True)
         .distinct()
     )
@@ -333,8 +488,17 @@ def get_fee_intelligence_data(
         # Default to first fee item (e.g. Tuition)
         selected_item_name = distinct_item_names[0]
 
+    active_payments_prefetch = Prefetch(
+        "payments",
+        queryset=(
+            Payment.objects.filter(status=PaymentStatus.ACTIVE)
+            .prefetch_related("allocations", "credit_transactions")
+            .order_by("-payment_date", "-created_at")
+        ),
+    )
+
     assignments_qs = (
-        StudentFeeAssignment.unscoped.filter(institution_id=institution_id)
+        StudentFeeAssignment.objects.filter(institution_id=institution_id)
         .select_related(
             "student",
             "fee_structure",
@@ -342,13 +506,27 @@ def get_fee_intelligence_data(
             "fee_structure__term",
             "fee_structure__session",
         )
+        .prefetch_related(
+            "items",
+            "fee_structure__items",
+            "applied_credits",
+            active_payments_prefetch,
+        )
     )
-    if class_id:
-        assignments_qs = assignments_qs.filter(fee_structure__klass_id=class_id)
-    if term_id:
-        assignments_qs = assignments_qs.filter(fee_structure__term_id=term_id)
-    if session_id:
-        assignments_qs = assignments_qs.filter(fee_structure__session_id=session_id)
+    if class_id and str(class_id).strip().isdigit():
+        assignments_qs = assignments_qs.filter(fee_structure__klass_id=int(str(class_id).strip()))
+    if term_id and str(term_id).strip().isdigit():
+        assignments_qs = assignments_qs.filter(fee_structure__term_id=int(str(term_id).strip()))
+    if session_id and str(session_id).strip().isdigit():
+        assignments_qs = assignments_qs.filter(fee_structure__session_id=int(str(session_id).strip()))
+    if student_query:
+        q_clean = student_query.strip()
+        if q_clean:
+            assignments_qs = assignments_qs.filter(
+                Q(student__first_name__icontains=q_clean)
+                | Q(student__last_name__icontains=q_clean)
+                | Q(student__admission_number__icontains=q_clean)
+            )
 
     student_rows = []
     class_summary_map = {}
@@ -361,26 +539,60 @@ def get_fee_intelligence_data(
     overall_unpaid_count = 0
     overall_total_students = 0
 
+    selected_item_lower = (selected_item_name or "").strip().lower()
+
     for assignment in assignments_qs:
-        breakdown = assignment.get_item_breakdown()
+        breakdown, active_payments = _compute_prefetched_item_breakdown(assignment)
         target_item = None
         for item_data in breakdown:
-            if item_data.get("name", "").strip().lower() == (selected_item_name or "").strip().lower():
+            if item_data.get("name", "").strip().lower() == selected_item_lower:
                 target_item = item_data
                 break
 
         if not target_item:
             continue
 
-        item_billed = target_item.get("billed") or target_item.get("amount") or Decimal("0.00")
-        item_paid = target_item.get("paid") or Decimal("0.00")
+        raw_item = target_item["fee_item"]
+        item_billed = target_item.get("billed") or Decimal("0.00")
+        item_paid_total = target_item.get("paid") or Decimal("0.00")
         item_remaining = target_item.get("remaining") or Decimal("0.00")
         item_status = target_item.get("status", "unpaid")  # 'paid', 'partial', 'unpaid'
 
+        # Apply status filter uniformly before aggregating KPIs and building roster
+        if status_filter == "paid" and item_status != "paid":
+            continue
+        elif status_filter == "partial" and item_status != "partial":
+            continue
+        elif status_filter == "unpaid" and item_status != "unpaid":
+            continue
+
+        # Identify item-specific payments (matching method / date window if provided)
+        matching_payments = []
+        filtered_collected = Decimal("0.00")
+        for p in active_payments:
+            if method and p.method != method:
+                continue
+            if parsed_date_from and p.payment_date < parsed_date_from:
+                continue
+            if parsed_date_to and p.payment_date > parsed_date_to:
+                continue
+
+            contrib, matches_item = _payment_contribution_for_item(p, raw_item, item_paid_total)
+            if matches_item:
+                matching_payments.append(p)
+                filtered_collected += contrib
+
+        if has_payment_filter:
+            if not matching_payments:
+                continue
+            displayed_paid = min(item_paid_total, filtered_collected)
+        else:
+            displayed_paid = item_paid_total
+
+        latest_payment = matching_payments[0] if matching_payments else None
         klass = assignment.fee_structure.klass
         k_id = klass.pk
 
-        # Track class summaries
         if k_id not in class_summary_map:
             class_summary_map[k_id] = {
                 "class": klass,
@@ -392,14 +604,14 @@ def get_fee_intelligence_data(
             }
         class_summary_map[k_id]["student_count"] += 1
         class_summary_map[k_id]["billed"] += item_billed
-        class_summary_map[k_id]["collected"] += item_paid
+        class_summary_map[k_id]["collected"] += displayed_paid
         class_summary_map[k_id]["outstanding"] += item_remaining
         if item_status == "paid":
             class_summary_map[k_id]["paid_count"] += 1
 
         overall_total_students += 1
         overall_billed += item_billed
-        overall_collected += item_paid
+        overall_collected += displayed_paid
         overall_outstanding += item_remaining
         if item_status == "paid":
             overall_paid_count += 1
@@ -408,25 +620,6 @@ def get_fee_intelligence_data(
         else:
             overall_unpaid_count += 1
 
-        # Check status filter
-        if status_filter == "paid" and item_status != "paid":
-            continue
-        elif status_filter == "partial" and item_status != "partial":
-            continue
-        elif status_filter == "unpaid" and item_status != "unpaid":
-            continue
-
-        # Find latest payment for this assignment
-        active_payments = assignment.payments.filter(status=PaymentStatus.ACTIVE)
-        if method:
-            active_payments = active_payments.filter(method=method)
-        if date_from:
-            active_payments = active_payments.filter(payment_date__gte=date_from)
-        if date_to:
-            active_payments = active_payments.filter(payment_date__lte=date_to)
-
-        latest_payment = active_payments.order_by("-payment_date", "-created_at").first()
-
         student_rows.append({
             "assignment": assignment,
             "student": assignment.student,
@@ -434,7 +627,7 @@ def get_fee_intelligence_data(
             "fee_structure": assignment.fee_structure,
             "item_name": selected_item_name,
             "item_billed": item_billed,
-            "item_paid": item_paid,
+            "item_paid": displayed_paid,
             "item_remaining": item_remaining,
             "item_status": item_status,
             "last_payment_date": latest_payment.payment_date if latest_payment else None,

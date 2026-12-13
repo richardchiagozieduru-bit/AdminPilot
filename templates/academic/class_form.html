@@ -27,7 +27,7 @@ context_object_name), which is what distinguishes them.
       {% csrf_token %}
       {% for field in form %}
         {% include "includes/field.html" %}
-        {% if field.name == 'form_teacher' %}
+        {% if field.name == 'form_teacher' and can_create_teacher %}
           <div style="margin-top: -0.5rem; margin-bottom: 1.25rem;">
             <button type="button" class="btn btn--secondary btn--sm" onclick="openClassTeacherModal()" style="font-size: var(--text-xs); padding: 4px 10px;">
               + Quick Add New Teacher
@@ -44,6 +44,7 @@ context_object_name), which is what distinguishes them.
     </form>
   </div>
 
+  {% if can_create_teacher %}
   <!-- Direct Teacher Modal for Class Form -->
   <div id="classTeacherModal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(2px);">
     <div style="background:var(--card-bg, #fff); border-radius:16px; padding:2rem; width:90%; max-width:460px; box-shadow:0 20px 40px rgba(0,0,0,0.2); position:relative; border:1px solid var(--border-color, #e5e7eb);">
@@ -140,6 +141,7 @@ context_object_name), which is what distinguishes them.
       errDiv.style.display = 'none';
 
       var formData = new FormData(form);
+      var submittedPassword = formData.get('password') || '';
 
       try {
         var resp = await fetch("{% url 'accounts:user_direct_create' %}", {
@@ -166,8 +168,8 @@ context_object_name), which is what distinguishes them.
           document.getElementById('classModalSuccessSection').style.display = 'block';
           document.getElementById('classCredName').textContent = data.full_name;
           document.getElementById('classCredEmail').textContent = data.email;
-          document.getElementById('classCredPassword').textContent = data.password;
-          classCredentialsText = "Hello " + data.full_name + ",\nYour AdminPilot teacher account is ready:\nEmail: " + data.email + "\nPassword: " + data.password + "\nLog in at: " + window.location.origin + "/login/";
+          document.getElementById('classCredPassword').textContent = submittedPassword;
+          classCredentialsText = "Hello " + data.full_name + ",\nYour AdminPilot teacher account is ready:\nEmail: " + data.email + "\nPassword: " + submittedPassword + "\nLog in at: " + window.location.origin + "/login/";
         } else {
           var msgs = [];
           if (data.errors) {
@@ -177,7 +179,7 @@ context_object_name), which is what distinguishes them.
           } else {
             msgs.push(data.message || 'Something went wrong.');
           }
-          errDiv.innerHTML = msgs.join('<br>');
+          errDiv.textContent = msgs.join(' ');
           errDiv.style.display = 'block';
         }
       } catch (err) {
@@ -204,4 +206,5 @@ context_object_name), which is what distinguishes them.
       if (e.target === this) closeClassTeacherModal();
     });
   </script>
+  {% endif %}
 {% endblock %}

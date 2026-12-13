@@ -34,6 +34,23 @@ def set_current_session(institution_id, session, actor=None, ip_address=None):
         session.is_current = True
         session.save(update_fields=["is_current"])
 
+    # Keep current_term coherent with the new current session so enrollments
+    # never pair the new session with a term from a previous academic year.
+    Term.unscoped.filter(institution_id=institution_id, is_current=True).exclude(
+        session=session
+    ).update(is_current=False)
+    if not Term.unscoped.filter(
+        institution_id=institution_id, session=session, is_current=True
+    ).exists():
+        first_term = (
+            Term.unscoped.filter(institution_id=institution_id, session=session)
+            .order_by("start_date")
+            .first()
+        )
+        if first_term:
+            first_term.is_current = True
+            first_term.save(update_fields=["is_current"])
+
     write_audit_log(
         institution_id=institution_id,
         actor=actor,

@@ -11,11 +11,12 @@ Role gating follows docs/04_Permission_Matrix.md via MODULE_ACCESS:
 import csv
 import json
 import logging
+import re
 from datetime import date
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse, JsonResponse
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.views import View
@@ -29,12 +30,39 @@ from .models import AttendanceStatus, ClassAttendanceRegister
 from .services import (
     clear_daily_attendance_for_class,
     get_class_monthly_matrix,
+    get_institution_today,
     get_month_school_days,
     mark_all_present_for_class,
     save_daily_attendance_for_class,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _parse_year_month(request, fallback_date):
+    """Safely parse `?year=YYYY&month=MM`, returning fallback on invalid input."""
+    try:
+        year = int(request.GET.get("year", fallback_date.year))
+        month = int(request.GET.get("month", fallback_date.month))
+        if not (1900 <= year <= 2100 and 1 <= month <= 12):
+            return fallback_date.year, fallback_date.month
+        return year, month
+    except (ValueError, TypeError):
+        return fallback_date.year, fallback_date.month
+
+
+def _build_class_card(klass, register):
+    return {
+        "klass": klass,
+        "register": register,
+        "completed": register is not None and register.total_students > 0,
+        "rate": register.attendance_rate if register else None,
+        "present": register.present_count if register else 0,
+        "absent": register.absent_count if register else 0,
+        "late": register.late_count if register else 0,
+        "excused": register.excused_count if register else 0,
+        "total": register.total_students if register else 0,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -73,77 +101,81 @@ class AttendanceDashboardView(RoleRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         user = self.request.user
         institution_id = self.request.institution_id
-        today = date.today()
+        today = get_institution_today(institution_id)
+
+        date_str = self.request.GET.get("date", "").strip()
+        selected_date = today
+        if date_str:
+            try:
+                selected_date = date.fromisoformat(date_str)
+            except ValueError:
+                selected_date = today
 
         # All active classes with form teacher info
         classes = (
-            Class.unscoped.filter(
-                institution_id=institution_id,
-                status=ClassStatus.ACTIVE,
-            )
+            Class.objects.filter(status=ClassStatus.ACTIVE)
             .select_related("form_teacher")
             .order_by("order", "name")
         )
 
-        # Today's registers
+        # Registers for selected date (scoped to active classes)
         todays_registers = {
             r.klass_id: r
-            for r in ClassAttendanceRegister.unscoped.filter(
-                institution_id=institution_id,
-                date=today,
+            for r in ClassAttendanceRegister.objects.filter(
+                date=selected_date, klass__in=classes
             )
         }
 
         # Build class cards
+        my_classes = []
         my_class = None
         class_cards = []
 
         if user.role == "Staff":
-            my_class = classes.filter(form_teacher=user).first()
-            if my_class:
-                register = todays_registers.get(my_class.id)
-                class_cards.append({
-                    "klass": my_class,
-                    "register": register,
-                    "completed": register is not None and register.total_students > 0,
-                    "rate": register.attendance_rate if register else None,
-                    "present": register.present_count if register else 0,
-                    "total": register.total_students if register else 0,
-                })
+            my_classes = list(classes.filter(form_teacher=user))
+            if len(my_classes) == 1:
+                my_class = my_classes[0]
+            for klass in my_classes:
+                class_cards.append(_build_class_card(klass, todays_registers.get(klass.id)))
         else:
             for klass in classes:
-                register = todays_registers.get(klass.id)
-                class_cards.append({
-                    "klass": klass,
-                    "register": register,
-                    "completed": register is not None and register.total_students > 0,
-                    "rate": register.attendance_rate if register else None,
-                    "present": register.present_count if register else 0,
-                    "total": register.total_students if register else 0,
-                })
+                class_cards.append(_build_class_card(klass, todays_registers.get(klass.id)))
 
-        # Overall school rate today (for admins/overview)
+        # Overall school rate for selected date (for admins/overview)
         completed_registers = [
             r for r in todays_registers.values() if r.total_students > 0
         ]
         total_present = sum(
             r.present_count + r.late_count for r in completed_registers
         )
+        total_absent = sum(r.absent_count for r in completed_registers)
+        total_late = sum(r.late_count for r in completed_registers)
+        total_excused = sum(r.excused_count for r in completed_registers)
         total_students = sum(r.total_students for r in completed_registers)
         school_rate = (
             round(total_present / total_students * 100, 1)
             if total_students > 0
             else None
         )
+        total_classes = classes.count()
+        completed_count = len(completed_registers)
+        pending_count = max(0, total_classes - completed_count)
 
         context.update({
             "today": today,
+            "selected_date": selected_date,
             "class_cards": class_cards,
             "my_class": my_class,
-            "completed_count": len(completed_registers),
-            "total_classes": classes.count(),
+            "my_classes": my_classes,
+            "completed_count": completed_count,
+            "pending_count": pending_count,
+            "total_classes": total_classes,
             "school_rate": school_rate,
+            "total_absent": total_absent,
+            "total_late": total_late,
+            "total_excused": total_excused,
             "can_manage": self.can_manage(),
+            "can_manage_classes": has_module_access(user, "classes", "manage"),
         })
         return context
 
@@ -162,7 +194,7 @@ class ClassMonthlyRegisterView(RoleRequiredMixin, TemplateView):
 
     def dispatch(self, request, *args, **kwargs):
         self.klass = get_object_or_404(
-            Class.unscoped.filter(institution_id=request.institution_id),
+            Class.objects.all(),
             pk=kwargs["class_id"],
         )
         if not _check_class_access(request.user, self.klass):
@@ -171,9 +203,8 @@ class ClassMonthlyRegisterView(RoleRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        today = date.today()
-        year = int(self.request.GET.get("year", today.year))
-        month = int(self.request.GET.get("month", today.month))
+        today = get_institution_today(self.request.institution_id)
+        year, month = _parse_year_month(self.request, today)
 
         active_date = None
         date_str = self.request.GET.get("date")
@@ -270,18 +301,16 @@ class MarkTodayAllPresentView(RoleRequiredMixin, View):
     module_action = "manage"
 
     def post(self, request, class_id):
-        klass = get_object_or_404(
-            Class.unscoped.filter(institution_id=request.institution_id),
-            pk=class_id,
-        )
+        klass = get_object_or_404(Class.objects.all(), pk=class_id)
         if not _check_class_access(request.user, klass):
             raise PermissionDenied
 
+        today = get_institution_today(request.institution_id)
         date_str = request.POST.get("date", "")
         try:
-            target_date = date.fromisoformat(date_str) if date_str else date.today()
+            target_date = date.fromisoformat(date_str) if date_str else today
         except ValueError:
-            target_date = date.today()
+            target_date = today
 
         try:
             register = mark_all_present_for_class(
@@ -318,18 +347,16 @@ class ClearDailyAttendanceView(RoleRequiredMixin, View):
     module_action = "manage"
 
     def post(self, request, class_id):
-        klass = get_object_or_404(
-            Class.unscoped.filter(institution_id=request.institution_id),
-            pk=class_id,
-        )
+        klass = get_object_or_404(Class.objects.all(), pk=class_id)
         if not _check_class_access(request.user, klass):
             raise PermissionDenied
 
+        today = get_institution_today(request.institution_id)
         date_str = request.POST.get("date", "")
         try:
-            target_date = date.fromisoformat(date_str) if date_str else date.today()
+            target_date = date.fromisoformat(date_str) if date_str else today
         except ValueError:
-            target_date = date.today()
+            target_date = today
 
         try:
             clear_daily_attendance_for_class(
@@ -368,10 +395,7 @@ class SaveDailyRegisterView(RoleRequiredMixin, View):
     module_action = "manage"
 
     def post(self, request, class_id):
-        klass = get_object_or_404(
-            Class.unscoped.filter(institution_id=request.institution_id),
-            pk=class_id,
-        )
+        klass = get_object_or_404(Class.objects.all(), pk=class_id)
         if not _check_class_access(request.user, klass):
             raise PermissionDenied
 
@@ -383,14 +407,14 @@ class SaveDailyRegisterView(RoleRequiredMixin, View):
                 return JsonResponse({"error": "Invalid JSON"}, status=400)
             date_str = body.get("date", "")
             records_data = body.get("records", [])
-            notes = body.get("notes", "")
+            notes = body.get("notes") if "notes" in body else None
         else:
             date_str = request.POST.get("date", "")
-            notes = request.POST.get("notes", "")
-            # Parse form-encoded records: student_<id>=status
+            notes = request.POST.get("notes", "") if "notes" in request.POST else None
+            # Parse form-encoded records: student_<id>=status (including "" to unmark)
             records_data = []
             for key, value in request.POST.items():
-                if key.startswith("student_") and value:
+                if key.startswith("student_"):
                     try:
                         student_id = int(key.replace("student_", ""))
                         remark = request.POST.get(f"remark_{student_id}", "")
@@ -402,12 +426,13 @@ class SaveDailyRegisterView(RoleRequiredMixin, View):
                     except (ValueError, TypeError):
                         continue
 
+        today = get_institution_today(request.institution_id)
         try:
-            target_date = date.fromisoformat(date_str) if date_str else date.today()
+            target_date = date.fromisoformat(date_str) if date_str else today
         except ValueError:
-            target_date = date.today()
+            target_date = today
 
-        if not records_data:
+        if not records_data and notes is None:
             if request.content_type == "application/json":
                 return JsonResponse({"error": "No records provided"}, status=400)
             messages.error(request, "No attendance records to save.")
@@ -430,6 +455,7 @@ class SaveDailyRegisterView(RoleRequiredMixin, View):
                     "present": register.present_count,
                     "absent": register.absent_count,
                     "late": register.late_count,
+                    "excused": register.excused_count,
                     "total": register.total_students,
                     "rate": register.attendance_rate,
                 })
@@ -439,6 +465,11 @@ class SaveDailyRegisterView(RoleRequiredMixin, View):
                 f"Attendance saved for {klass.name} on {target_date} — "
                 f"{register.attendance_rate}% present.",
             )
+        except ValidationError as exc:
+            error_msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            if request.content_type == "application/json":
+                return JsonResponse({"error": error_msg}, status=400)
+            return HttpResponseBadRequest(error_msg)
         except Exception:
             logger.exception("Save daily attendance failed for class %s", class_id)
             if request.content_type == "application/json":
@@ -462,16 +493,12 @@ class ClassAttendanceExportView(RoleRequiredMixin, View):
     module = "attendance"
 
     def get(self, request, class_id):
-        klass = get_object_or_404(
-            Class.unscoped.filter(institution_id=request.institution_id),
-            pk=class_id,
-        )
+        klass = get_object_or_404(Class.objects.all(), pk=class_id)
         if not _check_class_access(request.user, klass):
             raise PermissionDenied
 
-        today = date.today()
-        year = int(request.GET.get("year", today.year))
-        month = int(request.GET.get("month", today.month))
+        today = get_institution_today(request.institution_id)
+        year, month = _parse_year_month(request, today)
 
         matrix = get_class_monthly_matrix(
             institution_id=request.institution_id,
@@ -481,9 +508,10 @@ class ClassAttendanceExportView(RoleRequiredMixin, View):
         )
 
         month_name = date(year, month, 1).strftime("%B_%Y")
-        filename = f"Attendance_{klass.name}_{month_name}.csv"
+        safe_class_name = re.sub(r"[^A-Za-z0-9._-]+", "_", klass.name).strip("_") or "Class"
+        filename = f"Attendance_{safe_class_name}_{month_name}.csv"
 
-        response = HttpResponse(content_type="text/csv")
+        response = HttpResponse("\ufeff", content_type="text/csv")
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
 
         writer = csv.writer(response)
@@ -492,7 +520,7 @@ class ClassAttendanceExportView(RoleRequiredMixin, View):
         header = ["#", "Student Name", "Admission No."]
         for d in matrix["school_days"]:
             header.append(d.strftime("%a %d"))
-        header.extend(["Present", "Absent", "Late", "Rate %"])
+        header.extend(["Present", "Absent", "Late", "Excused", "Rate %"])
         writer.writerow(header)
 
         # Student rows
@@ -509,6 +537,7 @@ class ClassAttendanceExportView(RoleRequiredMixin, View):
                 totals["present"],
                 totals["absent"],
                 totals["late"],
+                totals["excused"],
                 f"{totals['rate']}%",
             ])
             writer.writerow(csv_row)
@@ -517,8 +546,10 @@ class ClassAttendanceExportView(RoleRequiredMixin, View):
         totals_row = ["", "Daily Total", ""]
         for d in matrix["school_days"]:
             dt = matrix["daily_totals"][d]
-            totals_row.append(f"{dt['present']}P/{dt['absent']}A/{dt['late']}L")
-        totals_row.extend(["", "", "", ""])
+            totals_row.append(
+                f"{dt['present']}P/{dt['absent']}A/{dt['late']}L/{dt['excused']}E"
+            )
+        totals_row.extend(["", "", "", "", ""])
         writer.writerow(totals_row)
 
         return response

@@ -138,7 +138,7 @@ they show is created in Phases 5 and 6. Enrollment History is real now.
         </div>
       </div>
       <div style="display:flex; gap:var(--space-2); align-items:center;">
-        {% if student.credit_balance > 0 and can_manage %}
+        {% if student.credit_balance > 0 and can_manage_payments and has_unpaid_assignments %}
           <button type="button" class="btn btn--primary" onclick="openCreditModal()">
             ⚡ Apply Credit to Fees
           </button>
@@ -148,7 +148,7 @@ they show is created in Phases 5 and 6. Enrollment History is real now.
     </div>
 
     <!-- Apply Credit Modal / Inline Dialog -->
-    {% if student.credit_balance > 0 and can_manage %}
+    {% if student.credit_balance > 0 and can_manage_payments and has_unpaid_assignments %}
       <div id="creditApplyModal" class="card" style="display:none; border:2px solid var(--color-primary, #2563eb); background:var(--color-bg-subtle, #f8fafc); margin-bottom:var(--space-4);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-3);">
           <h3 style="margin:0; font-size:var(--text-base); color:var(--color-text);">Apply Available Credit (Available: ₦{{ student.credit_balance }})</h3>
@@ -235,7 +235,7 @@ they show is created in Phases 5 and 6. Enrollment History is real now.
           <h2 class="card__title" style="margin:0;">Fee Packages & Line-Item Breakdown</h2>
           <p class="card__hint" style="margin-top:2px;">Billed structures and student-specific customized fee packages.</p>
         </div>
-        {% if can_manage %}
+        {% if can_manage_fees %}
           <a class="btn btn--secondary btn--sm" href="{% url 'billing:student_fee_package_create' student.pk %}">
             + Customize / Create Fee Package
           </a>
@@ -280,7 +280,7 @@ they show is created in Phases 5 and 6. Enrollment History is real now.
                 </td>
                 <td style="text-align:right;">
                   <div style="display:inline-flex; gap:var(--space-1); align-items:center;">
-                    {% if can_manage and not fa.has_payments and not fa.is_paid_in_full %}
+                    {% if can_manage_fees and not fa.has_payments and not fa.is_paid_in_full %}
                       <a class="btn btn--secondary btn--sm" href="{% url 'billing:fee_assignment_customize' fa.pk %}" style="padding:2px 8px; font-size:var(--text-xs);">
                         Customize
                       </a>

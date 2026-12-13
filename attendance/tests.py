@@ -405,10 +405,10 @@ class AttendanceViewTests(AttendanceTestCase):
     def test_unassigned_teacher_dashboard_redirects_to_attendance_hub(self):
         """When an unassigned Staff visits `/`, they are redirected to `/attendance/`."""
         with self.in_school():
-            unassigned_teacher = User.objects.create_user(
+            User.objects.create_user(
                 institution=self.institution,
                 email="newbie@sunrise.example",
-                password="password123",
+                password=PASSWORD,
                 role=User.Role.STAFF,
                 full_name="Newbie Teacher",
                 is_active=True,
@@ -417,4 +417,100 @@ class AttendanceViewTests(AttendanceTestCase):
         response = self.client.get("/")
         expected_url = reverse("attendance:dashboard")
         self.assertRedirects(response, expected_url)
+
+    def test_unmark_individual_student_and_clear_notes(self):
+        self.sign_in_with("teacher@sunrise.example")
+        target_date = datetime.date(2026, 9, 16)
+        url = reverse("attendance:save_daily", kwargs={"class_id": self.class_1a.pk})
+
+        # First mark both students and set notes
+        self.client.post(url, {
+            "date": target_date.isoformat(),
+            "notes": "Assembly shortened",
+            f"student_{self.student1.pk}": "present",
+            f"student_{self.student2.pk}": "absent",
+        })
+
+        # Now toggle student1 off ("") and clear notes ("")
+        resp = self.client.post(url, {
+            "date": target_date.isoformat(),
+            "notes": "",
+            f"student_{self.student1.pk}": "",
+            f"student_{self.student2.pk}": "absent",
+        })
+        self.assertEqual(resp.status_code, 302)
+
+        with self.in_school():
+            reg = ClassAttendanceRegister.objects.get(klass=self.class_1a, date=target_date)
+            self.assertEqual(reg.present_count, 0)
+            self.assertEqual(reg.absent_count, 1)
+            self.assertEqual(reg.total_students, 1)
+            self.assertEqual(reg.notes, "")
+            self.assertFalse(AttendanceRecord.objects.filter(register=reg, student=self.student1).exists())
+
+    def test_save_rejects_invalid_status_and_other_class_student(self):
+        other_student = self.enroll_a_student(self.class_1b, self.session, self.term)
+        self.sign_in_with("teacher@sunrise.example")
+        url = reverse("attendance:save_daily", kwargs={"class_id": self.class_1a.pk})
+
+        # Invalid status
+        bad_status_resp = self.client.post(url, {
+            "date": "2026-09-16",
+            f"student_{self.student1.pk}": "invalid_status",
+        })
+        self.assertEqual(bad_status_resp.status_code, 400)
+
+        # Student not enrolled in class_1a
+        cross_class_resp = self.client.post(url, {
+            "date": "2026-09-16",
+            f"student_{other_student.pk}": "present",
+        })
+        self.assertEqual(cross_class_resp.status_code, 400)
+
+    def test_excused_status_ui_save_and_csv_bom(self):
+        self.sign_in_with("teacher@sunrise.example")
+        register_url = reverse("attendance:class_register", kwargs={"class_id": self.class_1a.pk})
+        page_resp = self.client.get(f"{register_url}?year=2026&month=9")
+        self.assertContains(page_resp, f"sbtn_e_{self.student1.pk}")
+
+        save_url = reverse("attendance:save_daily", kwargs={"class_id": self.class_1a.pk})
+        save_resp = self.client.post(save_url, {
+            "date": "2026-09-16",
+            f"student_{self.student1.pk}": "excused",
+            f"remark_{self.student1.pk}": "Medical appointment",
+        })
+        self.assertEqual(save_resp.status_code, 302)
+
+        with self.in_school():
+            reg = ClassAttendanceRegister.objects.get(klass=self.class_1a, date=datetime.date(2026, 9, 16))
+            self.assertEqual(reg.excused_count, 1)
+
+        export_url = reverse("attendance:export_csv", kwargs={"class_id": self.class_1a.pk})
+        csv_resp = self.client.get(f"{export_url}?year=2026&month=9")
+        self.assertEqual(csv_resp.status_code, 200)
+        content = csv_resp.content.decode("utf-8")
+        self.assertTrue(content.startswith("\ufeff"))
+        self.assertIn("Excused", content)
+        self.assertIn("1E", content)
+
+    def test_invalid_year_month_query_params_do_not_500(self):
+        self.sign_in_with("teacher@sunrise.example")
+        url = reverse("attendance:class_register", kwargs={"class_id": self.class_1a.pk})
+        resp = self.client.get(f"{url}?year=bad&month=99")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_multi_class_teacher_redirects_to_dashboard_with_both_classes(self):
+        with self.in_school():
+            self.class_1b.form_teacher = self.teacher_user
+            self.class_1b.save(update_fields=["form_teacher"])
+        self.sign_in_with("teacher@sunrise.example")
+        root_resp = self.client.get("/")
+        self.assertRedirects(root_resp, reverse("attendance:dashboard"))
+        dash_resp = self.client.get(reverse("attendance:dashboard"))
+        self.assertContains(dash_resp, "JSS 1A")
+        self.assertContains(dash_resp, "JSS 1B")
+        # Staff must not see Global Search bar or academic:class_edit Change links
+        self.assertNotContains(dash_resp, 'aria-label="Global search"')
+        self.assertNotContains(dash_resp, reverse("academic:class_edit", args=[self.class_1a.pk]))
+
 

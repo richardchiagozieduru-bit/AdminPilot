@@ -37,7 +37,18 @@ def search_all(*, institution_id, query, is_bursar=False):
         | Q(middle_name__icontains=query)
         | Q(last_name__icontains=query)
         | Q(admission_number__icontains=query)
-    ).order_by("first_name", "last_name")[:20]
+    )
+    if is_bursar:
+        students_qs = students_qs.only(
+            "id",
+            "institution_id",
+            "first_name",
+            "middle_name",
+            "last_name",
+            "admission_number",
+            "status",
+        )
+    students_qs = students_qs.order_by("first_name", "last_name")[:20]
 
     student_results = []
     for s in students_qs:

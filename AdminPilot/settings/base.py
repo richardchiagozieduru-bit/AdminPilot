@@ -66,6 +66,13 @@ if website_hostname and website_hostname not in ALLOWED_HOSTS:
 if ".azurewebsites.net" not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(".azurewebsites.net")
 
+for vercel_env in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+    vercel_host = os.environ.get(vercel_env, "").strip()
+    if vercel_host and vercel_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(vercel_host)
+if ".vercel.app" not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(".vercel.app")
+
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "")
 if website_hostname:
     azure_origin = f"https://{website_hostname}"
@@ -73,6 +80,15 @@ if website_hostname:
         CSRF_TRUSTED_ORIGINS.append(azure_origin)
 if "https://*.azurewebsites.net" not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append("https://*.azurewebsites.net")
+
+for vercel_env in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+    vercel_host = os.environ.get(vercel_env, "").strip()
+    if vercel_host:
+        vercel_origin = f"https://{vercel_host}"
+        if vercel_origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(vercel_origin)
+if "https://*.vercel.app" not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append("https://*.vercel.app")
 
 
 # --- Applications ---------------------------------------------------------
@@ -82,7 +98,6 @@ if "https://*.azurewebsites.net" not in CSRF_TRUSTED_ORIGINS:
 # solely for its benefit, and nothing in the specs uses it.
 
 DJANGO_APPS = [
-    "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -157,46 +172,35 @@ ASGI_APPLICATION = "AdminPilot.asgi.application"
 
 # --- Database -------------------------------------------------------------
 #
-# SQL Server via mssql-django. Row-Level Security policies are applied by a
-# hand-written RunSQL migration in core/ — they do not come out of models.py
-# (docs/02_Database.md).
+# PostgreSQL via django.db.backends.postgresql (and dj-database-url when
+# DATABASE_URL is provided, e.g. Neon / Supabase on Vercel). Row-Level Security
+# policies are applied by hand-written RunPython migrations.
+import dj_database_url
 
-# Windows Authentication is the default for local dev: leave DB_USER and
-# DB_PASSWORD empty and mssql-django adds Trusted_Connection=yes to the
-# connection string, so the logged-in Windows account is used. Setting both
-# switches to SQL Server authentication without any other change here.
-DB_USER = env("DB_USER", "")
-DB_PASSWORD = env("DB_PASSWORD", "")
+DATABASE_URL = env("DATABASE_URL", "")
+DB_CONN_MAX_AGE = int(env("DB_CONN_MAX_AGE", "0"))
 
-def get_default_odbc_driver():
-    try:
-        import pyodbc
-        available = pyodbc.drivers()
-        for d in ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server", "SQL Server Native Client 11.0", "SQL Server"):
-            if d in available:
-                return d
-    except Exception:
-        pass
-    return "ODBC Driver 18 for SQL Server"
-
-
-DATABASES = {
-    "default": {
-        "ENGINE": "mssql",
-        "NAME": env("DB_NAME", "adminpilot_dev"),
-        # Named instance — SERVER=HOST\INSTANCE, resolved by the SQL Browser
-        # service, which is why DB_PORT stays empty. A host/port pair would
-        # set DB_PORT instead and drop the instance suffix.
-        "HOST": env("DB_HOST", r"O2JUNE\SQLEXPRESS"),
-        "PORT": env("DB_PORT", ""),
-        "USER": DB_USER,
-        "PASSWORD": DB_PASSWORD,
-        "OPTIONS": {
-            "driver": env("DB_DRIVER", get_default_odbc_driver()),
-            "extra_params": env("DB_EXTRA_PARAMS", "TrustServerCertificate=yes"),
-        },
+if DATABASE_URL:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            DATABASE_URL,
+            conn_max_age=DB_CONN_MAX_AGE,
+            conn_health_checks=True,
+        )
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": env("DB_NAME", "adminpilot_dev"),
+            "USER": env("DB_USER", "adminpilot_user"),
+            "PASSWORD": env("DB_PASSWORD", ""),
+            "HOST": env("DB_HOST", "127.0.0.1"),
+            "PORT": env("DB_PORT", "5432"),
+            "CONN_MAX_AGE": DB_CONN_MAX_AGE,
+            "CONN_HEALTH_CHECKS": True,
+        }
+    }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -250,3 +254,8 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
+WHITENOISE_USE_FINDERS = True

@@ -176,6 +176,10 @@ class BulkImportPreviewView(RoleRequiredMixin, View):
         valid_count = all_rows_qs.filter(
             validation_status=RowValidationStatus.VALID
         ).count()
+        selected_count = all_rows_qs.filter(
+            validation_status=RowValidationStatus.VALID,
+            selected_for_commit=True,
+        ).count()
         error_count = total_count - valid_count
 
         # Get list of distinct sheet names in this batch
@@ -208,6 +212,7 @@ class BulkImportPreviewView(RoleRequiredMixin, View):
                 "sheets": sheets,
                 "selected_sheet": selected_sheet,
                 "valid_count": valid_count,
+                "selected_count": selected_count,
                 "error_count": error_count,
                 "total_count": total_count,
             },

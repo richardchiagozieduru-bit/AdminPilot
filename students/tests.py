@@ -1275,16 +1275,17 @@ class StudentAttendanceTabTests(StudentsTestCase):
     def test_student_attendance_view_renders_kpis_and_records(self):
         from attendance.models import AttendanceRecord, AttendanceStatus, ClassAttendanceRegister
         with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
             reg1 = ClassAttendanceRegister.objects.create(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 klass=self.jss1a,
                 session=self.session,
                 term=self.term,
                 date=datetime.date(2026, 9, 15),
-                taken_by=self.owner,
+                taken_by=owner,
             )
             AttendanceRecord.objects.create(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 register=reg1,
                 student=self.student,
                 status=AttendanceStatus.PRESENT,
@@ -1292,15 +1293,15 @@ class StudentAttendanceTabTests(StudentsTestCase):
             )
 
             reg2 = ClassAttendanceRegister.objects.create(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 klass=self.jss1a,
                 session=self.session,
                 term=self.term,
                 date=datetime.date(2026, 9, 16),
-                taken_by=self.owner,
+                taken_by=owner,
             )
             AttendanceRecord.objects.create(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 register=reg2,
                 student=self.student,
                 status=AttendanceStatus.LATE,
@@ -1308,15 +1309,15 @@ class StudentAttendanceTabTests(StudentsTestCase):
             )
 
             reg3 = ClassAttendanceRegister.objects.create(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 klass=self.jss1a,
                 session=self.session,
                 term=self.term,
                 date=datetime.date(2026, 9, 17),
-                taken_by=self.owner,
+                taken_by=owner,
             )
             AttendanceRecord.objects.create(
-                institution_id=self.school.pk,
+                institution_id=self.institution.pk,
                 register=reg3,
                 student=self.student,
                 status=AttendanceStatus.ABSENT,
@@ -1343,5 +1344,63 @@ class StudentAttendanceTabTests(StudentsTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "No attendance records found")
         self.assertContains(resp, "0.0%")
+
+    def test_delete_student_with_attendance_records_purges_and_refreshes_counts(self):
+        from attendance.models import AttendanceRecord, AttendanceStatus, ClassAttendanceRegister
+        from students.services import delete_student
+
+        with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            reg = ClassAttendanceRegister.objects.create(
+                institution_id=self.institution.pk,
+                klass=self.jss1a,
+                session=self.session,
+                term=self.term,
+                date=datetime.date(2026, 9, 18),
+                taken_by=owner,
+            )
+            AttendanceRecord.objects.create(
+                institution_id=self.institution.pk,
+                register=reg,
+                student=self.student,
+                status=AttendanceStatus.PRESENT,
+            )
+            reg.refresh_counts()
+            self.assertEqual(reg.present_count, 1)
+
+            result = delete_student(
+                student=self.student,
+                keep_financial_records=False,
+                actor=owner,
+            )
+            self.assertEqual(result["action"], "deleted")
+            self.assertFalse(Student.objects.filter(pk=self.student.pk).exists())
+            reg.refresh_from_db()
+            self.assertEqual(reg.total_students, 0)
+            self.assertEqual(reg.present_count, 0)
+
+    def test_bursar_sees_apply_credit_and_customize_buttons_on_payments_tab(self):
+        from decimal import Decimal
+        from billing.services import create_fee_structure
+
+        with self.in_school():
+            owner = User.objects.get(email=self.OWNER_EMAIL)
+            self.student.credit_balance = Decimal("5000.00")
+            self.student.save(update_fields=["credit_balance"])
+            create_fee_structure(
+                institution_id=self.institution.pk,
+                name="Bursar UI Package",
+                klass=self.jss1a,
+                session=self.session,
+                term=self.term,
+                items=[{"name": "Tuition", "amount": Decimal("20000.00")}],
+                actor=owner,
+            )
+
+        self.sign_in_as(User.Role.BURSAR)
+        resp = self.client.get(reverse("students:payments", args=[self.student.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Apply Credit to Fees")
+        self.assertContains(resp, "Customize / Create Fee Package")
 
 

@@ -5,6 +5,7 @@ Outputs UTF-8 CSV with BOM (\\ufeff) header so files open cleanly in Microsoft E
 """
 
 import csv
+import datetime
 
 from django.http import HttpResponse
 
@@ -47,7 +48,7 @@ def generate_income_csv(report_data):
             p.assignment.student.full_name,
             p.assignment.student.admission_number,
             p.assignment.fee_structure.name,
-            f"{p.amount:.2f}",
+            f"{p.total_settled:.2f}",
             p.get_method_display(),
             receipt_num,
             p.get_status_display(),
@@ -115,7 +116,7 @@ def generate_student_payment_history_csv(report_data):
         writer.writerow([
             p.payment_date.strftime("%Y-%m-%d"),
             p.assignment.fee_structure.name,
-            f"{p.amount:.2f}",
+            f"{p.total_settled:.2f}",
             p.get_method_display(),
             receipt_num,
             p.get_status_display(),
@@ -208,9 +209,25 @@ def generate_payment_export_csv(institution_id, date_from=None, date_to=None):
     ).order_by("-payment_date", "-created_at")
 
     if date_from:
-        payments = payments.filter(payment_date__gte=date_from)
+        try:
+            parsed_from = (
+                date_from
+                if isinstance(date_from, datetime.date)
+                else datetime.date.fromisoformat(str(date_from).strip())
+            )
+            payments = payments.filter(payment_date__gte=parsed_from)
+        except ValueError:
+            pass
     if date_to:
-        payments = payments.filter(payment_date__lte=date_to)
+        try:
+            parsed_to = (
+                date_to
+                if isinstance(date_to, datetime.date)
+                else datetime.date.fromisoformat(str(date_to).strip())
+            )
+            payments = payments.filter(payment_date__lte=parsed_to)
+        except ValueError:
+            pass
 
     for p in payments:
         receipt_num = p.receipt.receipt_number if hasattr(p, "receipt") and p.receipt else "—"
@@ -222,7 +239,7 @@ def generate_payment_export_csv(institution_id, date_from=None, date_to=None):
             p.assignment.student.admission_number,
             p.assignment.fee_structure.klass.name,
             p.assignment.fee_structure.name,
-            f"{p.amount:.2f}",
+            f"{p.total_settled:.2f}",
             p.get_method_display(),
             receipt_num,
             p.get_status_display(),

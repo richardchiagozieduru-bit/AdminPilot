@@ -138,8 +138,8 @@ the staging rows afterward.
       {% endif %}
 
       <div class="form-actions" style="margin-top:var(--space-4);">
-        <button type="submit" name="action" value="commit" class="btn btn--primary"{% if valid_count == 0 %} disabled{% endif %}>
-          Import selected students ({{ valid_count }} ready)
+        <button type="submit" name="action" value="commit" class="btn btn--primary"{% if selected_count == 0 %} disabled{% endif %}>
+          Import selected students ({{ selected_count }} ready)
         </button>
         <a class="btn btn--secondary" href="{% url 'students:list' %}">Cancel</a>
       </div>

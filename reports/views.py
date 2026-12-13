@@ -12,7 +12,8 @@ from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404
 from django.views.generic import TemplateView, View
 
-from academic.models import Class, ClassStatus, Term
+from academic.models import Class, ClassStatus, Session, Term
+from billing.models import PaymentMethod
 from core.mixins import RoleRequiredMixin, TenantScopedQuerysetMixin
 from core.services import write_audit_log
 from reports.export import (
@@ -306,6 +307,58 @@ class PaymentExportView(RoleRequiredMixin, View):
 # --------------------------------------------------------------------------- #
 # Fee Intelligence & Payment Analytics
 # --------------------------------------------------------------------------- #
+def _extract_fee_intelligence_filters(request, institution_id, all_terms=None):
+    """Parse and normalize Fee Intelligence query params consistently across HTML & CSV."""
+    if all_terms is None:
+        all_terms = Term.objects.filter(institution_id=institution_id).order_by(
+            "-session__start_date", "-start_date"
+        )
+
+    fee_item_name = request.GET.get("fee_item_name", "").strip() or None
+    raw_class_id = request.GET.get("class_id", "").strip()
+    class_id = raw_class_id if raw_class_id.isdigit() else None
+    raw_session_id = request.GET.get("session_id", "").strip()
+    session_id = raw_session_id if raw_session_id.isdigit() else None
+    raw_term_id = request.GET.get("term_id", "").strip()
+    status_filter = request.GET.get("status", "all").strip() or "all"
+    method = request.GET.get("method", "").strip() or None
+    date_from = request.GET.get("date_from", "").strip() or None
+    date_to = request.GET.get("date_to", "").strip() or None
+    student_query = request.GET.get("q", "").strip() or None
+
+    if raw_term_id == "all":
+        term_id = None
+        selected_term_id = "all"
+    elif raw_term_id and raw_term_id.isdigit():
+        term_id = raw_term_id
+        selected_term_id = raw_term_id
+    elif session_id:
+        # Filtering by session without pinning a specific term inspects all terms in that session
+        term_id = None
+        selected_term_id = "all"
+    else:
+        current_term = all_terms.filter(is_current=True).first()
+        if current_term:
+            term_id = str(current_term.pk)
+            selected_term_id = term_id
+        else:
+            term_id = None
+            selected_term_id = "all"
+
+    return {
+        "fee_item_name": fee_item_name,
+        "class_id": class_id,
+        "session_id": session_id,
+        "term_id": term_id,
+        "selected_term_id": selected_term_id,
+        "status_filter": status_filter,
+        "method": method,
+        "date_from": date_from,
+        "date_to": date_to,
+        "student_query": student_query,
+    }
+
+
 class FeeIntelligenceReportView(RoleRequiredMixin, TemplateView):
     """`/reports/fee-intelligence/` — Item-level fee analytics and defaulter tracking."""
 
@@ -316,55 +369,65 @@ class FeeIntelligenceReportView(RoleRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         institution_id = self.request.institution_id
 
-        # Classes and Terms for filter dropdowns
-        context["classes"] = Class.unscoped.filter(
+        # Classes, Sessions, Terms, and Payment Methods for filter dropdowns
+        context["classes"] = Class.objects.filter(
             institution_id=institution_id, status=ClassStatus.ACTIVE
         ).order_by("order", "name")
+        context["sessions"] = Session.objects.filter(
+            institution_id=institution_id
+        ).order_by("-start_date")
         all_terms = (
             Term.objects.filter(institution_id=institution_id)
             .select_related("session")
             .order_by("-session__start_date", "-start_date")
         )
         context["terms"] = all_terms
+        context["payment_methods"] = PaymentMethod.choices
 
-        fee_item_name = self.request.GET.get("fee_item_name", "").strip() or None
-        class_id = self.request.GET.get("class_id", "").strip() or None
-        term_id = self.request.GET.get("term_id", "").strip() or None
-        status_filter = self.request.GET.get("status", "all").strip()
-        method = self.request.GET.get("method", "").strip() or None
-        date_from = self.request.GET.get("date_from", "").strip() or None
-        date_to = self.request.GET.get("date_to", "").strip() or None
-
-        # Default term to current term if not specified
-        if not term_id and all_terms.filter(is_current=True).exists():
-            term_id = str(all_terms.filter(is_current=True).first().pk)
+        filters = _extract_fee_intelligence_filters(
+            self.request, institution_id, all_terms=all_terms
+        )
 
         data = get_fee_intelligence_data(
             institution_id=institution_id,
-            fee_item_name=fee_item_name,
-            class_id=class_id,
-            term_id=term_id,
-            status_filter=status_filter,
-            date_from=date_from,
-            date_to=date_to,
-            method=method,
+            fee_item_name=filters["fee_item_name"],
+            class_id=filters["class_id"],
+            session_id=filters["session_id"],
+            term_id=filters["term_id"],
+            status_filter=filters["status_filter"],
+            date_from=filters["date_from"],
+            date_to=filters["date_to"],
+            method=filters["method"],
+            student_query=filters["student_query"],
         )
 
-        context.update(data)
-        context["selected_class_id"] = str(class_id) if class_id else ""
-        context["selected_term_id"] = str(term_id) if term_id else ""
-        context["selected_status"] = status_filter
-        context["selected_method"] = method or ""
-        context["date_from"] = date_from or ""
-        context["date_to"] = date_to or ""
+        all_rows = data["student_rows"]
+        paginator = Paginator(all_rows, 50)
+        page_obj = paginator.get_page(self.request.GET.get("page", 1))
 
-        # Build querystring for export link preserving filters
+        context.update(data)
+        context["page_obj"] = page_obj
+        context["paginator"] = paginator
+        context["student_rows_total"] = len(all_rows)
+        context["selected_class_id"] = str(filters["class_id"]) if filters["class_id"] else ""
+        context["selected_session_id"] = str(filters["session_id"]) if filters["session_id"] else ""
+        context["selected_term_id"] = filters["selected_term_id"]
+        context["selected_status"] = filters["status_filter"]
+        context["selected_method"] = filters["method"] or ""
+        context["date_from"] = filters["date_from"] or ""
+        context["date_to"] = filters["date_to"] or ""
+        context["student_query"] = filters["student_query"] or ""
+
+        # Build querystring for export & pagination preserving filters
         params = self.request.GET.copy()
+        params.pop("page", None)
         if not params.get("fee_item_name") and data.get("selected_item_name"):
             params["fee_item_name"] = data["selected_item_name"]
-        if not params.get("term_id") and term_id:
-            params["term_id"] = term_id
-        context["export_querystring"] = params.urlencode()
+        if not params.get("term_id"):
+            params["term_id"] = filters["selected_term_id"]
+        qs = params.urlencode()
+        context["export_querystring"] = qs
+        context["filter_querystring"] = qs
 
         return context
 
@@ -376,23 +439,19 @@ class FeeIntelligenceExportView(RoleRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         institution_id = request.institution_id
-        fee_item_name = request.GET.get("fee_item_name", "").strip() or None
-        class_id = request.GET.get("class_id", "").strip() or None
-        term_id = request.GET.get("term_id", "").strip() or None
-        status_filter = request.GET.get("status", "all").strip()
-        method = request.GET.get("method", "").strip() or None
-        date_from = request.GET.get("date_from", "").strip() or None
-        date_to = request.GET.get("date_to", "").strip() or None
+        filters = _extract_fee_intelligence_filters(request, institution_id)
 
         data = get_fee_intelligence_data(
             institution_id=institution_id,
-            fee_item_name=fee_item_name,
-            class_id=class_id,
-            term_id=term_id,
-            status_filter=status_filter,
-            date_from=date_from,
-            date_to=date_to,
-            method=method,
+            fee_item_name=filters["fee_item_name"],
+            class_id=filters["class_id"],
+            session_id=filters["session_id"],
+            term_id=filters["term_id"],
+            status_filter=filters["status_filter"],
+            date_from=filters["date_from"],
+            date_to=filters["date_to"],
+            method=filters["method"],
+            student_query=filters["student_query"],
         )
 
         write_audit_log(
@@ -405,9 +464,14 @@ class FeeIntelligenceExportView(RoleRequiredMixin, View):
             detail={
                 "report": "fee_intelligence",
                 "fee_item": data.get("selected_item_name"),
-                "status": status_filter,
-                "class_id": class_id,
-                "term_id": term_id,
+                "status": filters["status_filter"],
+                "class_id": filters["class_id"],
+                "session_id": filters["session_id"],
+                "term_id": filters["term_id"],
+                "method": filters["method"],
+                "date_from": filters["date_from"],
+                "date_to": filters["date_to"],
+                "student_query": filters["student_query"],
             },
             ip_address=request.META.get("REMOTE_ADDR"),
         )

@@ -48,15 +48,17 @@ class DashboardView(RoleRequiredMixin, TemplateView):
         if base_blocked is not None:
             return base_blocked
 
-        # Form Teachers (Staff) land directly in their class attendance register
+        # Form Teachers (Staff) with a single class land directly in its register;
+        # unassigned or multi-class Staff land on the Attendance Dashboard hub.
         if request.user.role == "Staff":
-            my_class = Class.unscoped.filter(
-                institution_id=request.institution_id,
-                form_teacher=request.user,
-                status=ClassStatus.ACTIVE,
-            ).first()
-            if my_class:
-                return redirect("attendance:class_register", class_id=my_class.pk)
+            my_classes = list(
+                Class.objects.filter(
+                    form_teacher=request.user,
+                    status=ClassStatus.ACTIVE,
+                ).order_by("order", "name")[:2]
+            )
+            if len(my_classes) == 1:
+                return redirect("attendance:class_register", class_id=my_classes[0].pk)
             return redirect("attendance:dashboard")
 
         blocked = super().check_access(request)
@@ -78,7 +80,7 @@ class DashboardView(RoleRequiredMixin, TemplateView):
 
         from django.db.models import Sum
 
-        from billing.models import Payment, PaymentStatus, StudentFeeAssignment
+        from billing.models import Payment, PaymentMethod, PaymentStatus, StudentFeeAssignment
 
         context["greeting"] = self._greeting(user)
         context["today"] = timezone.localtime()
@@ -114,15 +116,19 @@ class DashboardView(RoleRequiredMixin, TemplateView):
             institution_id=self.request.institution_id,
             status=PaymentStatus.ACTIVE,
             payment_date=today_date,
-        )
+        ).exclude(method=PaymentMethod.CREDIT)
         received_today = today_payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
-        # Action Required: fee assignments overdue (>30 days since creation with balance > 0)
+        # Action Required: fee assignments overdue (>30 days since creation with unpaid balance > 0)
         thirty_days_ago = timezone.now() - timezone.timedelta(days=30)
-        action_required_count = StudentFeeAssignment.unscoped.filter(
-            institution_id=self.request.institution_id,
-            created_at__lte=thirty_days_ago,
-        ).exclude(amount_due=0).count()
+        overdue_candidates = (
+            assignments_qs.filter(created_at__lte=thirty_days_ago)
+            .select_related("fee_structure")
+            .prefetch_related("payments__credit_transactions", "applied_credits")
+        )
+        action_required_count = sum(
+            1 for a in overdue_candidates if a.outstanding_balance > Decimal("0.00")
+        )
 
         context["fees_due"] = fees_due
         context["fees_collected"] = fees_collected

@@ -17,6 +17,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.generic import ListView, View
 
 from core.models import Institution
@@ -41,8 +42,12 @@ class PlatformLoginView(auth_views.LoginView):
 
     template_name = "platform_admin/login.html"
     authentication_form = PlatformLoginForm
-    redirect_authenticated_user = True
     next_page = reverse_lazy("platform_admin:institution_list")
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and isinstance(request.user, PlatformUser):
+            return redirect(self.get_success_url())
+        return super().dispatch(request, *args, **kwargs)
 
     def get_success_url(self):
         return str(self.next_page)
@@ -140,9 +145,14 @@ class ApproveInstitutionView(SuperAdminRequiredMixin, View):
         return redirect(self.success_url(request))
 
     def success_url(self, request):
-        return request.POST.get("next") or reverse_lazy(
-            "platform_admin:institution_list"
-        )
+        next_url = request.POST.get("next")
+        if next_url and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return next_url
+        return reverse_lazy("platform_admin:institution_list")
 
 
 class RejectInstitutionView(SuperAdminRequiredMixin, View):

@@ -20,9 +20,9 @@ Class Detail Hub — Enrolled students roster, fee structures, and class status 
         · <strong>{{ student_count }}</strong> Enrolled Students
       </p>
     </div>
-    {% if can_manage %}
-      <div class="quick-actions" style="display:flex; gap:var(--space-2); align-items:center;">
-        <a class="btn btn--secondary" href="{% url 'attendance:class_register' klass.pk %}">📋 Attendance Register</a>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); align-items:center;">
+      <a class="btn btn--secondary" href="{% url 'attendance:class_register' klass.pk %}">📋 Attendance Register</a>
+      {% if can_manage %}
         <a class="btn btn--secondary" href="{% url 'academic:class_edit' klass.pk %}">Edit Class</a>
         {% if klass.status == 'active' %}
           <form method="post" action="{% url 'academic:class_deactivate' klass.pk %}" style="display:inline;"
@@ -39,9 +39,9 @@ Class Detail Hub — Enrolled students roster, fee structures, and class status 
         {% if student_count == 0 and fee_structures|length == 0 %}
           <a class="btn btn--danger" href="{% url 'academic:class_delete' klass.pk %}" style="background:var(--color-danger-50, #fef2f2); color:var(--color-danger, #dc2626); border-color:var(--color-danger-200, #fecaca);">Delete Class</a>
         {% endif %}
-        <a class="btn btn--secondary" href="{% url 'academic:class_list' %}">← All Classes</a>
-      </div>
-    {% endif %}
+      {% endif %}
+      <a class="btn btn--secondary" href="{% url 'academic:class_list' %}">← All Classes</a>
+    </div>
   </div>
 
   <!-- Class Statistics / Summary Cards -->
@@ -84,7 +84,7 @@ Class Detail Hub — Enrolled students roster, fee structures, and class status 
         <h2 class="card__title" style="margin:0;">Class Fee Packages</h2>
         <p class="card__hint" style="margin-top:2px;">Fee structures configured for {{ klass.name }}.</p>
       </div>
-      {% if can_manage %}
+      {% if can_manage_fees %}
         <a class="btn btn--secondary btn--sm" href="{% url 'billing:fee_structure_create' %}?klass_id={{ klass.pk }}">+ Create Fee Structure</a>
       {% endif %}
     </div>

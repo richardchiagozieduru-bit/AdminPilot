@@ -16,7 +16,7 @@ must each begin a batch, and `GO` is an SSMS client directive, not T-SQL — it
 would raise a syntax error if embedded here.
 """
 
-from django.db import migrations
+from django.db import connection, migrations
 
 # Every table carrying institution_id. Deliberately excluded:
 #   institutions   — it *is* the tenant; no institution_id column to filter on
@@ -137,6 +137,83 @@ DROP_AUTH_LOOKUP_PREDICATE = (
 )
 
 
+def apply_rls(apps, schema_editor):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            for table in TENANT_TABLES:
+                cursor.execute(
+                    f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY;\n'
+                    f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY;\n'
+                    f'DROP POLICY IF EXISTS tenant_isolation_{table} ON "{table}";\n'
+                    f'CREATE POLICY tenant_isolation_{table} ON "{table}"\n'
+                    f"    FOR ALL\n"
+                    f"    USING (institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint)\n"
+                    f"    WITH CHECK (institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint);"
+                )
+            cursor.execute(
+                f'ALTER TABLE "{USERS_TABLE}" ENABLE ROW LEVEL SECURITY;\n'
+                f'ALTER TABLE "{USERS_TABLE}" FORCE ROW LEVEL SECURITY;\n'
+                f'DROP POLICY IF EXISTS tenant_users_select ON "{USERS_TABLE}";\n'
+                f'DROP POLICY IF EXISTS tenant_users_insert ON "{USERS_TABLE}";\n'
+                f'DROP POLICY IF EXISTS tenant_users_update ON "{USERS_TABLE}";\n'
+                f'DROP POLICY IF EXISTS tenant_users_delete ON "{USERS_TABLE}";\n'
+                f'CREATE POLICY tenant_users_select ON "{USERS_TABLE}"\n'
+                f"    FOR SELECT\n"
+                f"    USING (\n"
+                f"        institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint\n"
+                f"        OR current_setting('app.auth_lookup', true) = '1'\n"
+                f"    );\n"
+                f'CREATE POLICY tenant_users_insert ON "{USERS_TABLE}"\n'
+                f"    FOR INSERT\n"
+                f"    WITH CHECK (\n"
+                f"        institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint\n"
+                f"    );\n"
+                f'CREATE POLICY tenant_users_update ON "{USERS_TABLE}"\n'
+                f"    FOR UPDATE\n"
+                f"    USING (\n"
+                f"        institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint\n"
+                f"        OR current_setting('app.auth_lookup', true) = '1'\n"
+                f"    )\n"
+                f"    WITH CHECK (\n"
+                f"        institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint\n"
+                f"    );\n"
+                f'CREATE POLICY tenant_users_delete ON "{USERS_TABLE}"\n'
+                f"    FOR DELETE\n"
+                f"    USING (\n"
+                f"        institution_id = NULLIF(current_setting('app.institution_id', true), '')::bigint\n"
+                f"    );"
+            )
+    elif connection.vendor == "microsoft":
+        with connection.cursor() as cursor:
+            cursor.execute(CREATE_PREDICATE)
+            cursor.execute(CREATE_AUTH_LOOKUP_PREDICATE)
+            cursor.execute(build_security_policy())
+
+
+def revert_rls(apps, schema_editor):
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            for table in TENANT_TABLES:
+                cursor.execute(
+                    f'DROP POLICY IF EXISTS tenant_isolation_{table} ON "{table}";\n'
+                    f'ALTER TABLE "{table}" NO FORCE ROW LEVEL SECURITY;\n'
+                    f'ALTER TABLE "{table}" DISABLE ROW LEVEL SECURITY;'
+                )
+            cursor.execute(
+                f'DROP POLICY IF EXISTS tenant_users_select ON "{USERS_TABLE}";\n'
+                f'DROP POLICY IF EXISTS tenant_users_insert ON "{USERS_TABLE}";\n'
+                f'DROP POLICY IF EXISTS tenant_users_update ON "{USERS_TABLE}";\n'
+                f'DROP POLICY IF EXISTS tenant_users_delete ON "{USERS_TABLE}";\n'
+                f'ALTER TABLE "{USERS_TABLE}" NO FORCE ROW LEVEL SECURITY;\n'
+                f'ALTER TABLE "{USERS_TABLE}" DISABLE ROW LEVEL SECURITY;'
+            )
+    elif connection.vendor == "microsoft":
+        with connection.cursor() as cursor:
+            cursor.execute(DROP_SECURITY_POLICY)
+            cursor.execute(DROP_PREDICATE)
+            cursor.execute(DROP_AUTH_LOOKUP_PREDICATE)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -152,18 +229,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(
-            sql=[
-                CREATE_PREDICATE,
-                CREATE_AUTH_LOOKUP_PREDICATE,
-                build_security_policy(),
-            ],
-            # Policy first: the functions are schema-bound to it and cannot be
-            # dropped while it references them.
-            reverse_sql=[
-                DROP_SECURITY_POLICY,
-                DROP_PREDICATE,
-                DROP_AUTH_LOOKUP_PREDICATE,
-            ],
-        ),
+        migrations.RunPython(apply_rls, revert_rls),
     ]

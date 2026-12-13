@@ -48,11 +48,24 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
         </select>
       </div>
 
+      <!-- Session Selector -->
+      <div class="field" style="flex:1 1 150px; margin-bottom:0;">
+        <label class="field__label" for="session_id">Session</label>
+        <select name="session_id" id="session_id" class="field__input">
+          <option value="">All Sessions</option>
+          {% for session in sessions %}
+            <option value="{{ session.pk }}" {% if selected_session_id == session.pk|stringformat:"s" %}selected{% endif %}>
+              {{ session.name }}{% if session.is_current %} · Current{% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
       <!-- Term Selector -->
       <div class="field" style="flex:1 1 180px; margin-bottom:0;">
         <label class="field__label" for="term_id">Academic Term</label>
         <select name="term_id" id="term_id" class="field__input">
-          <option value="">All Terms</option>
+          <option value="all" {% if selected_term_id == "all" %}selected{% endif %}>All Terms</option>
           {% for term in terms %}
             <option value="{{ term.pk }}" {% if selected_term_id == term.pk|stringformat:"s" %}selected{% endif %}>
               {{ term.name }} ({{ term.session.name }}){% if term.is_current %} · Current{% endif %}
@@ -62,7 +75,7 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
       </div>
 
       <!-- Class Selector -->
-      <div class="field" style="flex:1 1 160px; margin-bottom:0;">
+      <div class="field" style="flex:1 1 150px; margin-bottom:0;">
         <label class="field__label" for="class_id">Class</label>
         <select name="class_id" id="class_id" class="field__input">
           <option value="">All Classes</option>
@@ -75,7 +88,7 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
       </div>
 
       <!-- Settlement Status Filter -->
-      <div class="field" style="flex:1 1 160px; margin-bottom:0;">
+      <div class="field" style="flex:1 1 150px; margin-bottom:0;">
         <label class="field__label" for="status">Settlement Status</label>
         <select name="status" id="status" class="field__input">
           <option value="all" {% if selected_status == 'all' %}selected{% endif %}>All Students</option>
@@ -90,11 +103,26 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
         <label class="field__label" for="method">Method</label>
         <select name="method" id="method" class="field__input">
           <option value="">All Methods</option>
-          <option value="cash" {% if selected_method == 'cash' %}selected{% endif %}>Cash</option>
-          <option value="transfer" {% if selected_method == 'transfer' %}selected{% endif %}>Bank Transfer</option>
-          <option value="pos" {% if selected_method == 'pos' %}selected{% endif %}>POS</option>
-          <option value="credit" {% if selected_method == 'credit' %}selected{% endif %}>Student Credit</option>
+          {% for val, label in payment_methods %}
+            <option value="{{ val }}" {% if selected_method == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
         </select>
+      </div>
+
+      <!-- Date Range -->
+      <div class="field" style="flex:1 1 135px; margin-bottom:0;">
+        <label class="field__label" for="date_from">Date From</label>
+        <input type="date" name="date_from" id="date_from" class="field__input" value="{{ date_from }}">
+      </div>
+      <div class="field" style="flex:1 1 135px; margin-bottom:0;">
+        <label class="field__label" for="date_to">Date To</label>
+        <input type="date" name="date_to" id="date_to" class="field__input" value="{{ date_to }}">
+      </div>
+
+      <!-- Student Search -->
+      <div class="field" style="flex:1 1 180px; margin-bottom:0;">
+        <label class="field__label" for="q">Student</label>
+        <input type="text" name="q" id="q" class="field__input" value="{{ student_query }}" placeholder="Name or Admission No.">
       </div>
 
       <!-- Filter Buttons -->
@@ -190,11 +218,15 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
         {% if selected_status != 'all' %}(Filtered: {{ selected_status|capfirst }}){% endif %}
       </h2>
       <span style="font-size:var(--text-xs); color:var(--color-text-muted);">
-        Showing {{ student_rows|length }} record{{ student_rows|length|pluralize }}
+        {% if paginator.count %}
+          Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ paginator.count }} record{{ paginator.count|pluralize }}
+        {% else %}
+          Showing 0 records
+        {% endif %}
       </span>
     </div>
 
-    {% if student_rows %}
+    {% if page_obj.object_list %}
       <div class="table-wrap">
         <table class="table">
           <thead>
@@ -210,7 +242,7 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
             </tr>
           </thead>
           <tbody>
-            {% for r in student_rows %}
+            {% for r in page_obj %}
               <tr>
                 <td>
                   <a href="{% url 'students:detail' r.student.pk %}" style="font-weight:600;">
@@ -260,6 +292,21 @@ Item-level breakdown and tracking for specific fee components (Tuition, PAAP, Un
           </tbody>
         </table>
       </div>
+      {% if paginator.num_pages > 1 %}
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:var(--space-3); border-top:1px solid var(--color-border, #e2e8f0); flex-wrap:wrap; gap:var(--space-2);">
+          <span style="font-size:var(--text-xs); color:var(--color-text-muted);">
+            Page {{ page_obj.number }} of {{ paginator.num_pages }}
+          </span>
+          <div style="display:flex; gap:var(--space-2);">
+            {% if page_obj.has_previous %}
+              <a class="btn btn--secondary" href="?{{ filter_querystring }}&page={{ page_obj.previous_page_number }}">Previous</a>
+            {% endif %}
+            {% if page_obj.has_next %}
+              <a class="btn btn--secondary" href="?{{ filter_querystring }}&page={{ page_obj.next_page_number }}">Next</a>
+            {% endif %}
+          </div>
+        </div>
+      {% endif %}
     {% else %}
       <div style="padding:var(--space-6); text-align:center; color:var(--color-text-muted);">
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin:0 auto var(--space-2); opacity:0.5;">
