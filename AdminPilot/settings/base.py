@@ -155,7 +155,6 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "AdminPilot.wsgi.application"
-ASGI_APPLICATION = "AdminPilot.asgi.application"
 
 
 # --- Database -------------------------------------------------------------
