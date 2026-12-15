@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+
+{% block title %}Feedback &amp; Support · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Feedback &amp; Support</h1>
+      <p class="page-header__sub">
+        Report a bug, submit a complaint, or suggest an improvement directly to the AdminPilot team.
+      </p>
+    </div>
+  </div>
+
+  <div class="card" style="max-width: 680px; margin-bottom: var(--space-5);">
+    <h2 class="card__title">Send feedback</h2>
+    {% include "includes/form_errors.html" %}
+
+    <form method="post" class="form" novalidate>
+      {% csrf_token %}
+      {% for field in form %}
+        {% if field.is_hidden %}
+          {{ field }}
+        {% else %}
+          {% include "includes/field.html" %}
+        {% endif %}
+      {% endfor %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary">Send feedback</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="card__title">Your recent submissions</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Category</th>
+            <th scope="col">Subject</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in my_submissions %}
+            <tr>
+              <td>{{ item.created_at|date:"j M Y" }}</td>
+              <td><span class="badge badge--muted">{{ item.get_category_display }}</span></td>
+              <td>{{ item.subject }}</td>
+              <td>
+                {% if item.status == 'resolved' %}
+                  <span class="badge badge--success">Resolved</span>
+                {% elif item.status == 'in_progress' %}
+                  <span class="badge badge--warning">In Progress</span>
+                {% else %}
+                  <span class="badge badge--danger">Open</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="4" class="table__empty">You have not submitted any feedback yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

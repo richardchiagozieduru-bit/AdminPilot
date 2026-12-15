@@ -1,0 +1,17 @@
+Hello Super Admin,
+
+A new school has registered on AdminPilot and is awaiting your review:
+
+School: {{ institution.name }} ({{ institution.code }})
+Type: {{ institution.get_type_display }}
+Owner: {{ owner_name }}
+Email: {{ institution.email }}{% if institution.phone %}
+Phone: {{ institution.phone }}{% endif %}
+
+Review and approve or reject this registration here:
+{{ review_url }}
+
+Platform sign in:
+{{ login_url }}
+
+— AdminPilot

@@ -20,8 +20,10 @@ one place a person actually navigates.
     {% for field in form %}
       {% include "includes/field.html" %}
     {% endfor %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <div class="form-actions">
       <button type="submit" class="btn btn--primary">Sign in</button>
+      <a href="{% url 'platform_admin:password_reset' %}">Forgot your password?</a>
     </div>
   </form>
 {% endblock %}

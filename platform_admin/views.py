@@ -10,24 +10,51 @@ other half is the import list in platform_admin/services.py.
 """
 
 import logging
+from urllib.parse import quote
 
 from django.contrib import messages
 from django.contrib.auth import views as auth_views
-from django.core.exceptions import PermissionDenied
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError
 from django.shortcuts import get_object_or_404, redirect
-from django.urls import reverse_lazy
-from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.generic import ListView, View
+from django.urls import reverse, reverse_lazy
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_decode
+from django.views.decorators.cache import never_cache
+from django.views.generic import FormView, ListView, TemplateView, View
 
+from core.emails import (
+    send_institution_approved_email,
+    send_institution_rejected_email,
+)
 from core.models import Institution
 from core.tenant import no_institution_context
 
-from .forms import PlatformLoginForm, RejectInstitutionForm
-from .models import PlatformUser
+from .forms import (
+    FeedbackStatusForm,
+    PlatformLoginForm,
+    PlatformPasswordResetForm,
+    PlatformSetPasswordForm,
+    RejectInstitutionForm,
+)
+from .models import FeedbackSubmission, PlatformUser
 from .services import ApprovalError, approve_institution, reject_institution
 
 logger = logging.getLogger(__name__)
+
+_INTERNAL_PLATFORM_RESET_TOKEN = "_platform_password_reset_token"
+
+
+def _safe_redirect_url(request, candidate, fallback_name):
+    if candidate and url_has_allowed_host_and_scheme(
+        candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return candidate
+    return str(reverse_lazy(fallback_name))
 
 
 class PlatformLoginView(auth_views.LoginView):
@@ -50,11 +77,93 @@ class PlatformLoginView(auth_views.LoginView):
         return super().dispatch(request, *args, **kwargs)
 
     def get_success_url(self):
-        return str(self.next_page)
+        candidate = self.request.POST.get("next") or self.request.GET.get("next")
+        return _safe_redirect_url(
+            self.request, candidate, "platform_admin:institution_list"
+        )
 
 
 class PlatformLogoutView(auth_views.LogoutView):
     next_page = reverse_lazy("platform_admin:login")
+
+
+class PlatformPasswordResetView(FormView):
+    """`/platform/password-reset/` — Request password reset for a PlatformUser."""
+
+    template_name = "platform_admin/password_reset.html"
+    form_class = PlatformPasswordResetForm
+    success_url = reverse_lazy("platform_admin:password_reset_done")
+
+    def dispatch(self, request, *args, **kwargs):
+        with no_institution_context():
+            return super().dispatch(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        form.save(request=self.request)
+        return super().form_valid(form)
+
+
+class PlatformPasswordResetDoneView(TemplateView):
+    template_name = "platform_admin/password_reset_done.html"
+
+
+@method_decorator(never_cache, name="dispatch")
+class PlatformPasswordResetConfirmView(FormView):
+    """`/platform/password-reset/confirm/<uidb64>/<token>/` — Set new PlatformUser password."""
+
+    template_name = "platform_admin/password_reset_confirm.html"
+    form_class = PlatformSetPasswordForm
+    success_url = reverse_lazy("platform_admin:password_reset_complete")
+    reset_url_token = "set-password"
+
+    def dispatch(self, request, *args, **kwargs):
+        with no_institution_context():
+            self.target_user = self._get_user(kwargs.get("uidb64"))
+            self.validlink = False
+
+            if self.target_user is not None:
+                token = kwargs.get("token")
+                if token == self.reset_url_token:
+                    session_token = request.session.get(_INTERNAL_PLATFORM_RESET_TOKEN)
+                    if default_token_generator.check_token(
+                        self.target_user, session_token
+                    ):
+                        self.validlink = True
+                        return super().dispatch(request, *args, **kwargs)
+                else:
+                    if default_token_generator.check_token(self.target_user, token):
+                        request.session[_INTERNAL_PLATFORM_RESET_TOKEN] = token
+                        redirect_url = request.path.replace(token, self.reset_url_token)
+                        return redirect(redirect_url)
+
+            return self.render_to_response(self.get_context_data(form=None))
+
+    def _get_user(self, uidb64):
+        try:
+            uid = urlsafe_base64_decode(uidb64).decode()
+            user = PlatformUser.objects.get(pk=uid, is_active=True)
+        except (TypeError, ValueError, OverflowError, ValidationError, PlatformUser.DoesNotExist):
+            return None
+        return user
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["user"] = self.target_user
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["validlink"] = self.validlink
+        return context
+
+    def form_valid(self, form):
+        form.save()
+        self.request.session.pop(_INTERNAL_PLATFORM_RESET_TOKEN, None)
+        return super().form_valid(form)
+
+
+class PlatformPasswordResetCompleteView(TemplateView):
+    template_name = "platform_admin/password_reset_complete.html"
 
 
 class SuperAdminRequiredMixin:
@@ -68,7 +177,9 @@ class SuperAdminRequiredMixin:
     def dispatch(self, request, *args, **kwargs):
         user = request.user
         if not user.is_authenticated:
-            return redirect("platform_admin:login")
+            login_url = reverse("platform_admin:login")
+            next_path = quote(request.get_full_path(), safe="/")
+            return redirect(f"{login_url}?next={next_path}")
         if not isinstance(user, PlatformUser):
             raise PermissionDenied("Platform access requires a Super Admin account.")
 
@@ -138,6 +249,7 @@ class ApproveInstitutionView(SuperAdminRequiredMixin, View):
                 request, "Something went wrong approving this school. Please retry."
             )
         else:
+            send_institution_approved_email(institution, request=request)
             messages.success(
                 request,
                 f"{institution.name} approved. Their Owner can now sign in.",
@@ -145,14 +257,9 @@ class ApproveInstitutionView(SuperAdminRequiredMixin, View):
         return redirect(self.success_url(request))
 
     def success_url(self, request):
-        next_url = request.POST.get("next")
-        if next_url and url_has_allowed_host_and_scheme(
-            next_url,
-            allowed_hosts={request.get_host()},
-            require_https=request.is_secure(),
-        ):
-            return next_url
-        return reverse_lazy("platform_admin:institution_list")
+        return _safe_redirect_url(
+            request, request.POST.get("next"), "platform_admin:institution_list"
+        )
 
 
 class RejectInstitutionView(SuperAdminRequiredMixin, View):
@@ -184,5 +291,84 @@ class RejectInstitutionView(SuperAdminRequiredMixin, View):
                 request, "Something went wrong rejecting this school. Please retry."
             )
         else:
+            send_institution_rejected_email(
+                institution,
+                reason=form.cleaned_data["reason"],
+                request=request,
+            )
             messages.success(request, f"{institution.name} rejected.")
         return redirect("platform_admin:institution_list")
+
+
+class FeedbackListView(SuperAdminRequiredMixin, ListView):
+    """`/platform/feedback/` — Super Admin inbox for complaints and feedback."""
+
+    template_name = "platform_admin/feedback_list.html"
+    context_object_name = "submissions"
+    paginate_by = 50
+
+    def get_queryset(self):
+        queryset = FeedbackSubmission.objects.select_related("institution", "handled_by")
+        status = self.request.GET.get("status", FeedbackSubmission.Status.OPEN)
+        if status in FeedbackSubmission.Status.values:
+            queryset = queryset.filter(status=status)
+        elif status != "all":
+            queryset = queryset.filter(status=FeedbackSubmission.Status.OPEN)
+
+        category = self.request.GET.get("category", "")
+        if category in FeedbackSubmission.Category.values:
+            queryset = queryset.filter(category=category)
+        return queryset.order_by("-created_at")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        active_status = self.request.GET.get("status", FeedbackSubmission.Status.OPEN)
+        if (
+            active_status not in FeedbackSubmission.Status.values
+            and active_status != "all"
+        ):
+            active_status = FeedbackSubmission.Status.OPEN
+        active_category = self.request.GET.get("category", "")
+        if active_category not in FeedbackSubmission.Category.values:
+            active_category = ""
+        context["active_status"] = active_status
+        context["active_category"] = active_category
+        context["status_choices"] = FeedbackSubmission.Status.choices
+        context["category_choices"] = FeedbackSubmission.Category.choices
+        context["open_count"] = FeedbackSubmission.objects.filter(
+            status=FeedbackSubmission.Status.OPEN
+        ).count()
+        return context
+
+
+class FeedbackUpdateView(SuperAdminRequiredMixin, View):
+    """POST `/platform/feedback/<id>/update/` — Update feedback triage status/note."""
+
+    def post(self, request, pk):
+        submission = get_object_or_404(FeedbackSubmission, pk=pk)
+        form = FeedbackStatusForm(request.POST)
+        if not form.is_valid():
+            messages.error(request, "Please select a valid feedback status.")
+        else:
+            submission.status = form.cleaned_data["status"]
+            submission.admin_note = form.cleaned_data["admin_note"].strip()
+            submission.handled_by = request.user
+            submission.handled_at = timezone.now()
+            submission.save(
+                update_fields=[
+                    "status",
+                    "admin_note",
+                    "handled_by",
+                    "handled_at",
+                    "updated_at",
+                ]
+            )
+            messages.success(
+                request,
+                f"Feedback '{submission.subject}' marked as {submission.get_status_display()}.",
+            )
+        return redirect(
+            _safe_redirect_url(
+                request, request.POST.get("next"), "platform_admin:feedback_list"
+            )
+        )

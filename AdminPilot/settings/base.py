@@ -250,3 +250,9 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
 }
 WHITENOISE_USE_FINDERS = True
+
+
+# --- Email ------------------------------------------------------------------
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "AdminPilot <noreply@adminpilot.local>")
+EMAIL_TIMEOUT = int(env("EMAIL_TIMEOUT", "10"))
+SITE_URL = env("SITE_URL", "").rstrip("/")

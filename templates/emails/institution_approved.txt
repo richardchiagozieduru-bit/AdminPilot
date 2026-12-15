@@ -1,0 +1,8 @@
+Hello,
+
+Great news — your registration for {{ institution.name }} on AdminPilot has been approved!
+
+Your Owner account is now active. Sign in here to complete your school setup:
+{{ login_url }}
+
+— AdminPilot

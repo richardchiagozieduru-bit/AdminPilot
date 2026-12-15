@@ -8,6 +8,7 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth import login, views as auth_views
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
@@ -17,6 +18,7 @@ from django.urls import reverse, reverse_lazy
 from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_decode
 from django.views.generic import FormView, ListView, TemplateView
 
+from core.emails import send_new_school_superadmin_alert, send_staff_invite_email
 from core.middleware import auth_lookup_context, institution_db_context
 from core.mixins import RoleRequiredMixin
 from core.services import write_audit_log
@@ -24,6 +26,8 @@ from core.services import write_audit_log
 from .forms import (
     DirectTeacherCreateForm,
     InstitutionLoginForm,
+    InstitutionPasswordChangeForm,
+    InstitutionPasswordResetForm,
     InstitutionRegistrationForm,
     UserAcceptInviteForm,
     UserInviteForm,
@@ -56,7 +60,7 @@ class InstitutionRegisterView(FormView):
     def form_valid(self, form):
         data = form.cleaned_data
         try:
-            register_institution(
+            institution = register_institution(
                 school_name=data["school_name"],
                 school_type=data["school_type"],
                 owner_name=data["owner_name"],
@@ -72,6 +76,11 @@ class InstitutionRegisterView(FormView):
                 "Please try again.",
             )
             return self.form_invalid(form)
+        send_new_school_superadmin_alert(
+            institution,
+            owner_name=data["owner_name"],
+            request=self.request,
+        )
         return super().form_valid(form)
 
 
@@ -109,6 +118,7 @@ class InstitutionLogoutView(auth_views.LogoutView):
 
 class InstitutionPasswordResetView(auth_views.PasswordResetView):
     template_name = "accounts/password_reset.html"
+    form_class = InstitutionPasswordResetForm
     email_template_name = "accounts/password_reset_email.txt"
     subject_template_name = "accounts/password_reset_subject.txt"
     success_url = reverse_lazy("accounts:password_reset_done")
@@ -147,6 +157,41 @@ class InstitutionPasswordResetConfirmView(auth_views.PasswordResetConfirmView):
 
 class InstitutionPasswordResetCompleteView(auth_views.PasswordResetCompleteView):
     template_name = "accounts/password_reset_complete.html"
+
+
+class InstitutionPasswordChangeView(LoginRequiredMixin, auth_views.PasswordChangeView):
+    """`/settings/password/` — Authenticated school users change their own password."""
+
+    login_url = reverse_lazy("accounts:login")
+    template_name = "accounts/password_change.html"
+    form_class = InstitutionPasswordChangeForm
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        if not isinstance(request.user, User) or not request.user.can_sign_in:
+            raise PermissionDenied("Active institution account required.")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_success_url(self):
+        if getattr(self.request.user, "role", None) == User.Role.STAFF:
+            return str(reverse_lazy("attendance:dashboard"))
+        return str(reverse_lazy("core:dashboard"))
+
+    def form_valid(self, form):
+        with institution_db_context(self.request.user.institution_id):
+            response = super().form_valid(form)
+            write_audit_log(
+                institution_id=self.request.user.institution_id,
+                actor=self.request.user,
+                action="user.password_changed",
+                summary=f"Changed password for {self.request.user.full_name}",
+                target_type="User",
+                target_id=str(self.request.user.pk),
+                ip_address=self.request.META.get("REMOTE_ADDR"),
+            )
+        messages.success(self.request, "Your password has been updated.")
+        return response
 
 
 # --------------------------------------------------------------------------- #
@@ -201,9 +246,14 @@ class UserInviteView(RoleRequiredMixin, FormView):
                     kwargs={"uidb64": uidb64, "token": token},
                 )
             )
+            send_staff_invite_email(
+                user,
+                accept_url=accept_url,
+                inviter_name=self.request.user.full_name,
+            )
             messages.success(
                 self.request,
-                f"Invitation link created for {user.full_name} ({user.role}).",
+                f"Invitation created for {user.full_name} ({user.role}).",
             )
             return self.render_to_response(
                 self.get_context_data(

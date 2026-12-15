@@ -1,0 +1,134 @@
+{% extends "platform_admin/base_platform.html" %}
+
+{% block title %}Feedback & Complaints · AdminPilot Platform{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Feedback &amp; Complaints</h1>
+      <p class="page-header__sub">
+        {{ open_count }} open submission{{ open_count|pluralize }}
+      </p>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="card__title">Filter by status</p>
+    <div class="quick-actions" style="margin-bottom: var(--space-3);">
+      {% for value, label in status_choices %}
+        <a class="btn {% if active_status == value %}btn--primary{% else %}btn--secondary{% endif %}"
+           href="?status={{ value }}{% if active_category %}&amp;category={{ active_category }}{% endif %}">{{ label }}</a>
+      {% endfor %}
+      <a class="btn {% if active_status == 'all' %}btn--primary{% else %}btn--secondary{% endif %}"
+         href="?status=all{% if active_category %}&amp;category={{ active_category }}{% endif %}">All</a>
+    </div>
+
+    <p class="card__title">Filter by category</p>
+    <div class="quick-actions">
+      <a class="btn {% if not active_category %}btn--primary{% else %}btn--secondary{% endif %}"
+         href="?status={{ active_status }}">All categories</a>
+      {% for value, label in category_choices %}
+        <a class="btn {% if active_category == value %}btn--primary{% else %}btn--secondary{% endif %}"
+           href="?status={{ active_status }}&amp;category={{ value }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Submitted</th>
+            <th scope="col">Sender / School</th>
+            <th scope="col">Category &amp; Message</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in submissions %}
+            <tr>
+              <td>{{ item.created_at|date:"j M Y, H:i" }}</td>
+              <td>
+                <strong>{{ item.sender_name }}</strong><br>
+                <span class="field__help">{{ item.sender_email }}{% if item.sender_role %} · {{ item.sender_role }}{% endif %}</span>
+                {% if item.institution %}
+                  <div class="field__help">{{ item.institution.name }} ({{ item.institution.code }})</div>
+                {% endif %}
+              </td>
+              <td>
+                <span class="badge badge--muted">{{ item.get_category_display }}</span>
+                <strong style="margin-left: var(--space-1);">{{ item.subject }}</strong>
+                <p style="margin-top: var(--space-2); white-space: pre-wrap;">{{ item.message }}</p>
+                {% if item.page_url %}
+                  <div class="field__help">Page: {{ item.page_url }}</div>
+                {% endif %}
+              </td>
+              <td>
+                {% if item.status == 'resolved' %}
+                  <span class="badge badge--success">Resolved</span>
+                {% elif item.status == 'in_progress' %}
+                  <span class="badge badge--warning">In Progress</span>
+                {% else %}
+                  <span class="badge badge--danger">Open</span>
+                {% endif %}
+                {% if item.handled_at %}
+                  <div class="field__help">
+                    {{ item.handled_at|date:"j M Y" }}
+                    {% if item.handled_by %}by {{ item.handled_by.email }}{% endif %}
+                  </div>
+                {% endif %}
+                {% if item.admin_note %}
+                  <div class="field__help">Note: {{ item.admin_note }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <details>
+                  <summary class="btn btn--secondary">Update</summary>
+                  <form method="post"
+                        action="{% url 'platform_admin:feedback_update' item.pk %}"
+                        class="form" style="margin-top: var(--space-3); min-width: 240px;">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <div class="field">
+                      <label class="field__label" for="status_{{ item.pk }}">Status</label>
+                      <select id="status_{{ item.pk }}" name="status">
+                        {% for value, label in status_choices %}
+                          <option value="{{ value }}" {% if item.status == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field__label" for="note_{{ item.pk }}">Internal note</label>
+                      <textarea id="note_{{ item.pk }}" name="admin_note" rows="2" maxlength="2000">{{ item.admin_note }}</textarea>
+                    </div>
+                    <button type="submit" class="btn btn--primary">Save</button>
+                  </form>
+                </details>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="5" class="table__empty">No feedback submissions match this filter.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if is_paginated %}
+    <nav class="quick-actions" aria-label="Pagination">
+      {% if page_obj.has_previous %}
+        <a class="btn btn--secondary"
+           href="?status={{ active_status }}{% if active_category %}&amp;category={{ active_category }}{% endif %}&amp;page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="field__help">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="btn btn--secondary"
+           href="?status={{ active_status }}{% if active_category %}&amp;category={{ active_category }}{% endif %}&amp;page={{ page_obj.next_page_number }}">Next</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

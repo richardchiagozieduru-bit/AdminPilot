@@ -14,6 +14,7 @@ is a write into `users`. That is the whole mechanism by which approval grants
 access, and it is one UPDATE against one column.
 """
 
+from django.core import mail
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
@@ -23,7 +24,7 @@ from accounts.models import User
 from accounts.services import register_institution
 from core.middleware import institution_db_context
 from core.models import Institution
-from platform_admin.models import PlatformUser
+from platform_admin.models import FeedbackSubmission, PlatformUser
 from platform_admin.services import ApprovalError, approve_institution, reject_institution
 
 # Every table carrying an institution_id (docs/02_Database.md). `users` is listed
@@ -262,3 +263,141 @@ class RejectionTests(PlatformIsolationTestCase):
 
         resp = self.client.get(reverse("platform_admin:login"))
         self.assertEqual(resp.status_code, 200)
+
+
+class PlatformNotificationResetAndFeedbackTests(PlatformIsolationTestCase):
+    def test_approve_sends_welcome_email_with_login_link(self):
+        self.sign_in_reviewer()
+        mail.outbox.clear()
+        response = self.client.post(
+            reverse("platform_admin:approve_institution", args=[self.pending.pk])
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ["ada@pending.example"])
+        self.assertIn("approved", msg.subject.lower())
+        self.assertIn("/login/", msg.body)
+
+    def test_reject_sends_email_with_reason(self):
+        self.sign_in_reviewer()
+        mail.outbox.clear()
+        response = self.client.post(
+            reverse("platform_admin:reject_institution", args=[self.pending.pk]),
+            {"reason": "Registration number is incomplete."},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ["ada@pending.example"])
+        self.assertIn("Registration number is incomplete.", msg.body)
+        self.assertIn("/support/", msg.body)
+
+    def test_unauthenticated_redirect_preserves_next_on_login(self):
+        feedback_url = reverse("platform_admin:feedback_list")
+        resp = self.client.get(feedback_url)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn(f"?next={feedback_url}", resp.url)
+
+        login_resp = self.client.post(
+            f"{reverse('platform_admin:login')}?next={feedback_url}",
+            {
+                "username": "reviewer@adminpilot.test",
+                "password": "correct-horse-9",
+                "next": feedback_url,
+            },
+        )
+        self.assertRedirects(login_resp, feedback_url)
+
+    def test_platform_password_reset_flow_touches_no_tenant_tables(self):
+        mail.outbox.clear()
+        with CaptureQueriesContext(connection) as captured:
+            resp = self.client.post(
+                reverse("platform_admin:password_reset"),
+                {"email": "reviewer@adminpilot.test"},
+            )
+            self.assertRedirects(resp, reverse("platform_admin:password_reset_done"))
+        self.assertEqual(tenant_tables_in(captured.captured_queries), set())
+        self.assertEqual(len(mail.outbox), 1)
+
+        import re
+
+        match = re.search(r"(/platform/password-reset/confirm/[^\s]+)", mail.outbox[0].body)
+        self.assertIsNotNone(match)
+        confirm_path = match.group(1)
+
+        # Confirm view redirects token URL -> session-backed set-password URL
+        get_confirm = self.client.get(confirm_path, follow=True)
+        self.assertEqual(get_confirm.status_code, 200)
+        set_url = get_confirm.redirect_chain[-1][0]
+
+        with CaptureQueriesContext(connection) as captured_confirm:
+            post_confirm = self.client.post(
+                set_url,
+                {
+                    "new_password1": "Platform-Reset-2026!",
+                    "new_password2": "Platform-Reset-2026!",
+                },
+            )
+        self.assertRedirects(
+            post_confirm, reverse("platform_admin:password_reset_complete")
+        )
+        self.assertEqual(tenant_tables_in(captured_confirm.captured_queries), set())
+
+        self.assertTrue(
+            self.client.login(
+                username="reviewer@adminpilot.test", password="Platform-Reset-2026!"
+            )
+        )
+
+    def test_feedback_inbox_list_filter_update_and_school_forbidden(self):
+        open_item = FeedbackSubmission.objects.create(
+            institution=self.pending,
+            category=FeedbackSubmission.Category.COMPLAINT,
+            subject="Receipts not printing",
+            message="Need help printing fees.",
+            sender_name="Ada Obi",
+            sender_email="ada@pending.example",
+            sender_role="Owner",
+        )
+        FeedbackSubmission.objects.create(
+            institution=None,
+            category=FeedbackSubmission.Category.BUG,
+            subject="Resolved bug",
+            message="Already fixed.",
+            sender_name="Guest",
+            sender_email="guest@example.com",
+            status=FeedbackSubmission.Status.RESOLVED,
+        )
+
+        self.sign_in_reviewer()
+        with CaptureQueriesContext(connection) as captured:
+            resp = self.client.get(reverse("platform_admin:feedback_list"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(tenant_tables_in(captured.captured_queries), set())
+        self.assertContains(resp, "Receipts not printing")
+        self.assertNotContains(resp, "Resolved bug")
+
+        post_resp = self.client.post(
+            reverse("platform_admin:feedback_update", args=[open_item.pk]),
+            {
+                "status": FeedbackSubmission.Status.RESOLVED,
+                "admin_note": "Followed up via email.",
+            },
+        )
+        self.assertRedirects(post_resp, reverse("platform_admin:feedback_list"))
+        open_item.refresh_from_db()
+        self.assertEqual(open_item.status, FeedbackSubmission.Status.RESOLVED)
+        self.assertEqual(open_item.admin_note, "Followed up via email.")
+        self.assertEqual(open_item.handled_by, self.reviewer)
+        self.assertIsNotNone(open_item.handled_at)
+
+        # School owner cannot open platform feedback inbox
+        self.client.logout()
+        approve_institution(self.pending, self.reviewer)
+        self.client.post(
+            reverse("accounts:login"),
+            {"username": "ada@pending.example", "password": "correct-horse-9"},
+        )
+        forbidden = self.client.get(reverse("platform_admin:feedback_list"))
+        self.assertEqual(forbidden.status_code, 403)

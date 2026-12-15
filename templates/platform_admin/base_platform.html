@@ -22,6 +22,10 @@ page rendering institution nav code — the exact code path CR-004 removes.
   <header class="topnav">
     <a class="topnav__brand" href="{% url 'platform_admin:institution_list' %}">AdminPilot</a>
     <span class="topnav__institution">Platform administration</span>
+    <nav aria-label="Platform navigation" style="display:flex; gap: var(--space-3); margin-left: var(--space-4);">
+      <a href="{% url 'platform_admin:institution_list' %}" class="btn btn--secondary" style="padding: 0.3rem 0.75rem; font-size: var(--text-xs);">Institutions</a>
+      <a href="{% url 'platform_admin:feedback_list' %}" class="btn btn--secondary" style="padding: 0.3rem 0.75rem; font-size: var(--text-xs);">Feedback</a>
+    </nav>
     <div class="topnav__user">
       <span>{{ request.user.email }}</span>
       <form method="post" action="{% url 'platform_admin:logout' %}">

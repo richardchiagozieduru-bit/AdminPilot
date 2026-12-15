@@ -23,4 +23,6 @@ urlpatterns = [
         name="institution_settings",
     ),
     path("settings/audit-log/", views.AuditLogView.as_view(), name="audit_log"),
+    path("feedback/", views.FeedbackView.as_view(), name="feedback"),
+    path("support/", views.PublicSupportView.as_view(), name="support"),
 ]

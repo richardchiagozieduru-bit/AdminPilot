@@ -1,0 +1,25 @@
+{% extends "base_public.html" %}
+
+{% block title %}Contact Support · AdminPilot{% endblock %}
+{% block lede %}Need help signing in, registering, or reporting an issue? Send us a message.{% endblock %}
+
+{% block content %}
+  <h1>Contact support</h1>
+
+  {% include "includes/form_errors.html" %}
+
+  <form method="post" class="form" novalidate>
+    {% csrf_token %}
+    {% for field in form %}
+      {% if field.is_hidden %}
+        {{ field }}
+      {% else %}
+        {% include "includes/field.html" %}
+      {% endif %}
+    {% endfor %}
+    <div class="form-actions">
+      <button type="submit" class="btn btn--primary">Send message</button>
+      <a href="{% url 'accounts:login' %}">Back to sign in</a>
+    </div>
+  </form>
+{% endblock %}

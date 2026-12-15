@@ -64,3 +64,57 @@ class PlatformUser(AbstractBaseUser):
 
     def __str__(self):
         return f"PlatformUser: {self.email}"
+
+
+class FeedbackSubmission(models.Model):
+    """User complaints, bug reports, and support inquiries handled at platform level."""
+
+    class Category(models.TextChoices):
+        BUG = "bug", "Bug Report"
+        COMPLAINT = "complaint", "Complaint"
+        FEATURE = "feature", "Feature Request"
+        SUPPORT = "support", "Support / Access Help"
+        GENERAL = "general", "General Feedback"
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        IN_PROGRESS = "in_progress", "In Progress"
+        RESOLVED = "resolved", "Resolved"
+
+    institution = models.ForeignKey(
+        "core.Institution",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="feedback_submissions",
+    )
+    category = models.CharField(
+        max_length=20, choices=Category.choices, default=Category.GENERAL
+    )
+    subject = models.CharField(max_length=200)
+    message = models.TextField(max_length=4000)
+    sender_name = models.CharField(max_length=255)
+    sender_email = models.EmailField()
+    sender_role = models.CharField(max_length=32, blank=True)
+    page_url = models.CharField(max_length=500, blank=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.OPEN
+    )
+    admin_note = models.TextField(blank=True, max_length=2000)
+    handled_by = models.ForeignKey(
+        PlatformUser,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="handled_feedback",
+    )
+    handled_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "platform_feedback"
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"[{self.get_category_display()}] {self.subject} ({self.sender_email})"

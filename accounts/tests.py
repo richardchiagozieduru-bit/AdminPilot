@@ -421,3 +421,128 @@ class UserManagementAndPermissionTests(ApprovedSchoolTestCase):
             owner.refresh_from_db()
             self.assertEqual(owner.role, User.Role.OWNER)
             self.assertTrue(owner.is_active)
+
+
+class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
+    def test_registration_emails_active_superadmins_only(self):
+        from django.core import mail
+
+        PlatformUser.objects.create_user(
+            email="inactive.admin@adminpilot.test",
+            password="correct-horse-9",
+            full_name="Inactive Admin",
+            is_active=False,
+        )
+        mail.outbox.clear()
+
+        response = self.client.post(
+            reverse("accounts:register"),
+            {
+                "school_name": "Bright Horizon High",
+                "school_type": Institution.Type.SECONDARY,
+                "owner_name": "Chidi Eze",
+                "owner_email": "chidi@brighthorizon.example",
+                "owner_phone": "08090001111",
+                "password1": "correct-horse-9",
+                "password2": "correct-horse-9",
+            },
+        )
+        self.assertRedirects(response, reverse("accounts:register_pending"))
+        self.assertEqual(len(mail.outbox), 1)
+        alert = mail.outbox[0]
+        self.assertEqual(alert.to, ["reviewer@adminpilot.test"])
+        self.assertIn("Bright Horizon High", alert.subject)
+        self.assertIn("Chidi Eze", alert.body)
+        self.assertIn("/platform/institutions/", alert.body)
+        self.assertIn("/platform/login/", alert.body)
+
+    def test_invite_emails_invited_user(self):
+        from django.core import mail
+
+        self.sign_in_owner()
+        mail.outbox.clear()
+        response = self.client.post(
+            reverse("accounts:user_invite"),
+            {
+                "full_name": "Bola Ahmed",
+                "email": "bola.bursar@sunrise.example",
+                "role": User.Role.BURSAR,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ["bola.bursar@sunrise.example"])
+        self.assertIn("/settings/users/accept/", msg.body)
+
+    def test_password_reset_skips_pending_school_and_sends_for_approved(self):
+        from django.core import mail
+
+        register_institution(
+            school_name="Unapproved School",
+            school_type=Institution.Type.PRIMARY,
+            owner_name="Pending Owner",
+            owner_email="pending.owner@example.test",
+            owner_phone="",
+            password="correct-horse-9",
+        )
+        mail.outbox.clear()
+
+        resp_pending = self.client.post(
+            reverse("accounts:password_reset"),
+            {"email": "pending.owner@example.test"},
+        )
+        self.assertRedirects(resp_pending, reverse("accounts:password_reset_done"))
+        self.assertEqual(len(mail.outbox), 0)
+
+        resp_approved = self.client.post(
+            reverse("accounts:password_reset"),
+            {"email": self.OWNER_EMAIL},
+        )
+        self.assertRedirects(resp_approved, reverse("accounts:password_reset_done"))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.OWNER_EMAIL])
+
+    def test_authenticated_password_change_writes_audit_log_and_updates_password(self):
+        self.sign_in_owner()
+        resp = self.client.get(reverse("accounts:password_change"))
+        self.assertEqual(resp.status_code, 200)
+
+        post_resp = self.client.post(
+            reverse("accounts:password_change"),
+            {
+                "old_password": "correct-horse-9",
+                "new_password1": "new-strong-pass-99",
+                "new_password2": "new-strong-pass-99",
+            },
+        )
+        self.assertRedirects(
+            post_resp, reverse("core:dashboard"), fetch_redirect_response=False
+        )
+
+        with self.in_school():
+            self.assertTrue(
+                AuditLog.objects.filter(
+                    institution=self.institution,
+                    action="user.password_changed",
+                ).exists()
+            )
+
+        self.client.logout()
+        bad_login = self.client.post(
+            reverse("accounts:login"),
+            {"username": self.OWNER_EMAIL, "password": "correct-horse-9"},
+        )
+        self.assertEqual(bad_login.status_code, 200)
+        good_login = self.client.post(
+            reverse("accounts:login"),
+            {"username": self.OWNER_EMAIL, "password": "new-strong-pass-99"},
+        )
+        self.assertEqual(good_login.status_code, 302)
+
+    def test_platform_user_forbidden_from_institution_password_change(self):
+        self.client.login(
+            username="reviewer@adminpilot.test", password="correct-horse-9"
+        )
+        resp = self.client.get(reverse("accounts:password_change"))
+        self.assertEqual(resp.status_code, 403)

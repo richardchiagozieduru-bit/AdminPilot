@@ -1,0 +1,12 @@
+Hello,
+
+Thank you for registering {{ institution.name }} on AdminPilot.
+
+After reviewing your submission, we were unable to approve it at this time for the following reason:
+
+{{ reason }}
+
+If you believe this is a mistake or would like to follow up, please contact support:
+{{ support_url }}
+
+— AdminPilot

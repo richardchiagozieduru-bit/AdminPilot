@@ -208,3 +208,114 @@ class InstitutionSettingsForm(InstitutionDetailsForm):
     A separate class only so the two screens can diverge later without one
     silently inheriting the other's change.
     """
+
+
+class FeedbackForm(AccessibleFormMixin, forms.Form):
+    """In-app feedback & complaints form for authenticated school users."""
+
+    CATEGORY_CHOICES = (
+        ("bug", "Bug Report"),
+        ("complaint", "Complaint"),
+        ("feature", "Feature Request"),
+        ("support", "Support / Access Help"),
+        ("general", "General Feedback"),
+    )
+
+    category = forms.ChoiceField(
+        label="Category",
+        choices=CATEGORY_CHOICES,
+        initial="general",
+    )
+    subject = forms.CharField(
+        label="Subject",
+        max_length=200,
+        widget=forms.TextInput(
+            attrs={"autofocus": True, "placeholder": "Brief summary of your issue or feedback"}
+        ),
+    )
+    message = forms.CharField(
+        label="Details",
+        max_length=4000,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 5,
+                "placeholder": "Describe what happened, what you expected, or your suggestion...",
+            }
+        ),
+    )
+    page_url = forms.CharField(
+        required=False,
+        max_length=500,
+        widget=forms.HiddenInput(),
+    )
+
+    def clean_subject(self):
+        value = (self.cleaned_data.get("subject") or "").strip()
+        if not value:
+            raise forms.ValidationError("Enter a subject.")
+        return value
+
+    def clean_message(self):
+        value = (self.cleaned_data.get("message") or "").strip()
+        if not value:
+            raise forms.ValidationError("Enter details about your feedback or issue.")
+        return value
+
+
+class PublicSupportForm(AccessibleFormMixin, forms.Form):
+    """Public support / complaint form reachable before sign-in."""
+
+    CATEGORY_CHOICES = FeedbackForm.CATEGORY_CHOICES
+
+    sender_name = forms.CharField(
+        label="Your full name",
+        max_length=255,
+        widget=forms.TextInput(attrs={"autofocus": True, "autocomplete": "name"}),
+    )
+    sender_email = forms.EmailField(
+        label="Your email",
+        widget=forms.EmailInput(attrs={"autocomplete": "email"}),
+    )
+    school_name = forms.CharField(
+        label="School name (optional)",
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(attrs={"autocomplete": "organization"}),
+    )
+    category = forms.ChoiceField(
+        label="Topic",
+        choices=CATEGORY_CHOICES,
+        initial="support",
+    )
+    subject = forms.CharField(
+        label="Subject",
+        max_length=200,
+    )
+    message = forms.CharField(
+        label="Message",
+        max_length=4000,
+        widget=forms.Textarea(attrs={"rows": 5}),
+    )
+    website = forms.CharField(
+        required=False,
+        max_length=200,
+        widget=forms.HiddenInput(attrs={"tabindex": "-1", "autocomplete": "off"}),
+    )
+
+    def clean_sender_name(self):
+        value = (self.cleaned_data.get("sender_name") or "").strip()
+        if not value:
+            raise forms.ValidationError("Enter your full name.")
+        return value
+
+    def clean_subject(self):
+        value = (self.cleaned_data.get("subject") or "").strip()
+        if not value:
+            raise forms.ValidationError("Enter a subject.")
+        return value
+
+    def clean_message(self):
+        value = (self.cleaned_data.get("message") or "").strip()
+        if not value:
+            raise forms.ValidationError("Enter your message.")
+        return value

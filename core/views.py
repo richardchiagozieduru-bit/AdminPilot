@@ -11,12 +11,13 @@ from django.db import DatabaseError, transaction
 from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.utils import timezone
-from django.views.generic import ListView, TemplateView, UpdateView
+from django.views.generic import FormView, ListView, TemplateView, UpdateView
 
 from academic.forms import SessionForm, SetupClassesForm, TermForm
 from academic.models import Class, ClassStatus, Session, Term
 from academic.services import create_classes, create_first_session_and_term
-from core.forms import InstitutionSettingsForm
+from core.emails import send_feedback_superadmin_alert
+from core.forms import FeedbackForm, InstitutionSettingsForm, PublicSupportForm
 from core.mixins import (
     InstitutionUserRequiredMixin,
     RoleRequiredMixin,
@@ -499,3 +500,92 @@ class AuditLogView(RoleRequiredMixin, TenantScopedQuerysetMixin, ListView):
         context = super().get_context_data(**kwargs)
         context["scope_is_own_only"] = not self.request.user.is_owner
         return context
+
+
+class FeedbackView(InstitutionUserRequiredMixin, FormView):
+    """`/feedback/` — Authenticated school users submit complaints/feedback."""
+
+    template_name = "core/feedback.html"
+    form_class = FeedbackForm
+    success_url = reverse_lazy("core:feedback")
+
+    def get_initial(self):
+        initial = super().get_initial()
+        origin = (
+            self.request.GET.get("from")
+            or self.request.META.get("HTTP_REFERER", "")
+        )
+        initial["page_url"] = (origin or "")[:500]
+        return initial
+
+    def get_context_data(self, **kwargs):
+        from platform_admin.models import FeedbackSubmission
+
+        context = super().get_context_data(**kwargs)
+        context["my_submissions"] = FeedbackSubmission.objects.filter(
+            institution_id=self.request.institution_id,
+            sender_email__iexact=self.request.user.email,
+        ).only("id", "category", "subject", "status", "created_at")[:20]
+        return context
+
+    def form_valid(self, form):
+        from platform_admin.models import FeedbackSubmission
+
+        user = self.request.user
+        submission = FeedbackSubmission.objects.create(
+            institution_id=self.request.institution_id,
+            category=form.cleaned_data["category"],
+            subject=form.cleaned_data["subject"],
+            message=form.cleaned_data["message"],
+            sender_name=user.full_name,
+            sender_email=user.email,
+            sender_role=getattr(user, "role", ""),
+            page_url=(form.cleaned_data.get("page_url") or "")[:500],
+        )
+        send_feedback_superadmin_alert(submission, request=self.request)
+        messages.success(
+            self.request,
+            "Thank you — your feedback has been sent to AdminPilot support.",
+        )
+        return super().form_valid(form)
+
+
+class PublicSupportView(FormView):
+    """`/support/` — Public support and complaint form (pre-login)."""
+
+    template_name = "core/support.html"
+    form_class = PublicSupportForm
+    success_url = reverse_lazy("core:support")
+
+    def form_valid(self, form):
+        from platform_admin.models import FeedbackSubmission
+
+        # Honeypot triggered: pretend success silently without storing or emailing.
+        if (form.cleaned_data.get("website") or "").strip():
+            messages.success(
+                self.request,
+                "Thank you — your message has been received by AdminPilot support.",
+            )
+            return super().form_valid(form)
+
+        school_name = (form.cleaned_data.get("school_name") or "").strip()
+        message = form.cleaned_data["message"]
+        if school_name:
+            message = f"[School: {school_name}]\n\n{message}"
+
+        submission = FeedbackSubmission.objects.create(
+            institution=None,
+            category=form.cleaned_data["category"],
+            subject=form.cleaned_data["subject"],
+            message=message[:4000],
+            sender_name=form.cleaned_data["sender_name"],
+            sender_email=form.cleaned_data["sender_email"],
+            sender_role="Public",
+            page_url=reverse_lazy("core:support"),
+        )
+        send_feedback_superadmin_alert(submission, request=self.request)
+        messages.success(
+            self.request,
+            "Thank you — your message has been sent to AdminPilot support.",
+        )
+        return super().form_valid(form)

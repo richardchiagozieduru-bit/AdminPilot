@@ -9,7 +9,11 @@ that can tell the two situations apart.
 
 from django import forms
 from django.contrib.auth import password_validation
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import (
+    AuthenticationForm,
+    PasswordChangeForm,
+    PasswordResetForm,
+)
 
 from core.forms import AccessibleFormMixin
 from core.middleware import auth_lookup_context
@@ -175,6 +179,26 @@ class UserInviteForm(AccessibleFormMixin, forms.Form):
         return email
 
 
+class InstitutionPasswordResetForm(AccessibleFormMixin, PasswordResetForm):
+    """Only active users belonging to approved, active institutions get reset emails."""
+
+    def get_users(self, email):
+        with auth_lookup_context():
+            candidates = list(
+                User.objects.select_related("institution").filter(
+                    email__iexact=email,
+                    is_active=True,
+                )
+            )
+        for user in candidates:
+            if user.has_usable_password() and user.institution.is_active_tenant:
+                yield user
+
+
+class InstitutionPasswordChangeForm(AccessibleFormMixin, PasswordChangeForm):
+    """Accessible password change form for logged-in school staff."""
+
+
 class UserAcceptInviteForm(AccessibleFormMixin, forms.Form):
     """Password creation form for invited staff accepting setup link."""
 
@@ -300,3 +324,23 @@ class DirectTeacherCreateForm(AccessibleFormMixin, forms.Form):
                     "An account with this email address already exists."
                 )
         return email
+
+
+class InstitutionPasswordResetForm(AccessibleFormMixin, PasswordResetForm):
+    """Only active users belonging to approved, active institutions get reset emails."""
+
+    def get_users(self, email):
+        with auth_lookup_context():
+            candidates = list(
+                User.objects.select_related("institution").filter(
+                    email__iexact=email,
+                    is_active=True,
+                )
+            )
+        for user in candidates:
+            if user.has_usable_password() and user.institution.is_active_tenant:
+                yield user
+
+
+class InstitutionPasswordChangeForm(AccessibleFormMixin, PasswordChangeForm):
+    """Accessible password change form for logged-in school staff."""

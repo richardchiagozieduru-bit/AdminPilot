@@ -99,6 +99,8 @@ builds from core.permissions. Icons are attached inline per module URL name.
         </div>
       </div>
 
+      <a href="{% url 'accounts:password_change' %}" class="btn btn--secondary" style="padding: 0.35rem 0.75rem; font-size: var(--text-xs);">Password</a>
+
       <form method="post" action="{% url 'accounts:logout' %}">
         {% csrf_token %}
         <button type="submit" class="btn btn--secondary" style="padding: 0.35rem 0.75rem; font-size: var(--text-xs);">Sign out</button>
@@ -140,6 +142,11 @@ builds from core.permissions. Icons are attached inline per module URL name.
             <span>{{ module.label }}</span>
           </a>
         {% endfor %}
+        <a class="sidebar__link{% if request.resolver_match.view_name == 'core:feedback' %} sidebar__link--active{% endif %}"
+           href="{% url 'core:feedback' %}?from={{ request.path|urlencode }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Feedback &amp; Support</span>
+        </a>
       </nav>
     {% endblock %}
     <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="closeMobileNav()"></div>

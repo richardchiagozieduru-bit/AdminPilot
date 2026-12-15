@@ -40,6 +40,11 @@ urlpatterns = [
         views.InstitutionPasswordResetCompleteView.as_view(),
         name="password_reset_complete",
     ),
+    path(
+        "settings/password/",
+        views.InstitutionPasswordChangeView.as_view(),
+        name="password_change",
+    ),
     # Staff User Management (Owner and Administrator)
     path("settings/users/", views.UserListView.as_view(), name="user_list"),
     path("settings/users/invite/", views.UserInviteView.as_view(), name="user_invite"),

@@ -7,11 +7,17 @@ the URL. Nothing here imports a tenant-scoped model.
 """
 
 from django import forms
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, SetPasswordForm
+from django.contrib.auth.tokens import default_token_generator
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 
+from core.emails import _build_absolute_url, _send_safe
 from core.forms import AccessibleFormMixin
 
-from .models import PlatformUser
+from .models import FeedbackSubmission, PlatformUser
 
 
 class PlatformLoginForm(AccessibleFormMixin, AuthenticationForm):
@@ -52,4 +58,57 @@ class RejectInstitutionForm(AccessibleFormMixin, forms.Form):
         widget=forms.Textarea(attrs={"rows": 3}),
         max_length=1000,
         help_text="Shown to the applicant. Be specific enough to act on.",
+    )
+
+
+class PlatformPasswordResetForm(AccessibleFormMixin, forms.Form):
+    """Password reset request for PlatformUser accounts only."""
+
+    email = forms.EmailField(
+        label="Platform email",
+        widget=forms.EmailInput(attrs={"autofocus": True, "autocomplete": "email"}),
+    )
+
+    def save(self, request=None):
+        email = self.cleaned_data["email"].strip()
+        users = PlatformUser.objects.filter(email__iexact=email, is_active=True)
+        for user in users:
+            if not user.has_usable_password():
+                continue
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            reset_path = reverse(
+                "platform_admin:password_reset_confirm",
+                kwargs={"uidb64": uid, "token": token},
+            )
+            body = render_to_string(
+                "platform_admin/password_reset_email.txt",
+                {
+                    "user": user,
+                    "reset_url": _build_absolute_url(request, reset_path),
+                },
+            )
+            _send_safe(
+                subject="Reset your AdminPilot Platform password",
+                body=body,
+                recipients=[user.email],
+            )
+
+
+class PlatformSetPasswordForm(AccessibleFormMixin, SetPasswordForm):
+    """Set new password for a PlatformUser during reset confirmation."""
+
+
+class FeedbackStatusForm(AccessibleFormMixin, forms.Form):
+    """Update status and optional internal note on a feedback submission."""
+
+    status = forms.ChoiceField(
+        label="Status",
+        choices=FeedbackSubmission.Status.choices,
+    )
+    admin_note = forms.CharField(
+        label="Internal note",
+        required=False,
+        max_length=2000,
+        widget=forms.Textarea(attrs={"rows": 2}),
     )

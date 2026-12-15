@@ -16,6 +16,26 @@ urlpatterns = [
     path("login/", views.PlatformLoginView.as_view(), name="login"),
     path("logout/", views.PlatformLogoutView.as_view(), name="logout"),
     path(
+        "password-reset/",
+        views.PlatformPasswordResetView.as_view(),
+        name="password_reset",
+    ),
+    path(
+        "password-reset/sent/",
+        views.PlatformPasswordResetDoneView.as_view(),
+        name="password_reset_done",
+    ),
+    path(
+        "password-reset/confirm/<uidb64>/<token>/",
+        views.PlatformPasswordResetConfirmView.as_view(),
+        name="password_reset_confirm",
+    ),
+    path(
+        "password-reset/complete/",
+        views.PlatformPasswordResetCompleteView.as_view(),
+        name="password_reset_complete",
+    ),
+    path(
         "institutions/",
         views.PendingInstitutionsListView.as_view(),
         name="institution_list",
@@ -29,5 +49,15 @@ urlpatterns = [
         "institutions/<int:pk>/reject/",
         views.RejectInstitutionView.as_view(),
         name="reject_institution",
+    ),
+    path(
+        "feedback/",
+        views.FeedbackListView.as_view(),
+        name="feedback_list",
+    ),
+    path(
+        "feedback/<int:pk>/update/",
+        views.FeedbackUpdateView.as_view(),
+        name="feedback_update",
     ),
 ]

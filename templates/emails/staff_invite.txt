@@ -1,0 +1,10 @@
+Hello {{ user.full_name }},
+
+{{ inviter_name }} has invited you to join {{ institution.name }} on AdminPilot as {{ user.role }}.
+
+Open the link below to set your password and activate your account:
+{{ accept_url }}
+
+If you weren't expecting this invitation, you can safely ignore this email.
+
+— AdminPilot

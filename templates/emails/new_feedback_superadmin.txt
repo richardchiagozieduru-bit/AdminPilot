@@ -1,0 +1,18 @@
+Hello Super Admin,
+
+New feedback / complaint received on AdminPilot:
+
+Category: {{ feedback.get_category_display }}
+Subject: {{ feedback.subject }}
+From: {{ feedback.sender_name }} <{{ feedback.sender_email }}>{% if feedback.sender_role %}
+Role: {{ feedback.sender_role }}{% endif %}{% if feedback.institution %}
+School: {{ feedback.institution.name }} ({{ feedback.institution.code }}){% endif %}{% if feedback.page_url %}
+Page: {{ feedback.page_url }}{% endif %}
+
+Message:
+{{ feedback.message }}
+
+Manage in the Platform Feedback inbox:
+{{ inbox_url }}
+
+— AdminPilot
