@@ -55,7 +55,7 @@ def env_list(name, default=None):
 
 
 # --- Hosts & Security -----------------------------------------------------
-SECRET_KEY = env("SECRET_KEY", "django-insecure-apex-production-secret-key-2026!")
+SECRET_KEY = env("SECRET_KEY", "")
 DEBUG = env_bool("DEBUG", False)
 
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "*")

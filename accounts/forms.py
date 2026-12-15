@@ -284,8 +284,7 @@ class DirectTeacherCreateForm(AccessibleFormMixin, forms.Form):
     password = forms.CharField(
         label="Initial Password",
         max_length=128,
-        initial="Welcome@2026",
-        widget=forms.TextInput(attrs={"placeholder": "Temporary password"}),
+        widget=forms.TextInput(attrs={"placeholder": "Enter an initial password", "autocomplete": "new-password"}),
         help_text="Give this temporary password to the teacher to sign in.",
     )
     assigned_class = forms.ModelChoiceField(

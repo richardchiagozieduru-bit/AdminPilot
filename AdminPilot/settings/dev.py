@@ -7,16 +7,15 @@ not built yet — deferred until a deployment target exists
 """
 
 import os
+import secrets
 
 from .base import *  # noqa: F403
 from .base import env, env_bool, env_list
 
 DEBUG = env_bool("DEBUG", True)
 
-# Dev-only fallback so the project runs before .env exists. Any real
-# deployment reads SECRET_KEY from the environment and this default is
-# never reached (prod settings will require it).
-SECRET_KEY = env("SECRET_KEY", "dev-only-insecure-key-not-for-deployment")
+# Dev-only ephemeral fallback so manage.py commands work before .env is filled in.
+SECRET_KEY = env("SECRET_KEY") or secrets.token_urlsafe(50)
 
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "*")
 
