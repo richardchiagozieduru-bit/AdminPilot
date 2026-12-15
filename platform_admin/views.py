@@ -32,8 +32,11 @@ from core.emails import (
 )
 from core.models import EmailVerificationCode, Institution
 from core.otp import (
+    OTP_TTL_MINUTES,
     CooldownError,
+    get_resend_cooldown_remaining,
     issue_verification_code,
+    session_cooldown_remaining,
     verify_verification_code,
 )
 from core.tenant import no_institution_context
@@ -95,6 +98,7 @@ class PlatformLogoutView(auth_views.LogoutView):
 
 
 _PLATFORM_RESET_EMAIL_SESSION_KEY = "_platform_password_reset_email"
+_PLATFORM_RESET_SENT_AT_SESSION_KEY = "_platform_password_reset_sent_at"
 
 
 class PlatformPasswordResetView(FormView):
@@ -112,6 +116,9 @@ class PlatformPasswordResetView(FormView):
         email = form.cleaned_data["email"].strip().lower()
         form.save(request=self.request)
         self.request.session[_PLATFORM_RESET_EMAIL_SESSION_KEY] = email
+        self.request.session[_PLATFORM_RESET_SENT_AT_SESSION_KEY] = (
+            timezone.now().timestamp()
+        )
         messages.info(
             self.request,
             "If an active platform account matches that email, "
@@ -140,9 +147,17 @@ class PlatformPasswordResetVerifyView(FormView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["reset_email"] = self.request.session.get(
-            _PLATFORM_RESET_EMAIL_SESSION_KEY, ""
+        reset_email = self.request.session.get(_PLATFORM_RESET_EMAIL_SESSION_KEY, "")
+        context["reset_email"] = reset_email
+        context["resend_cooldown_seconds"] = max(
+            get_resend_cooldown_remaining(
+                reset_email, EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET
+            ),
+            session_cooldown_remaining(
+                self.request.session.get(_PLATFORM_RESET_SENT_AT_SESSION_KEY)
+            ),
         )
+        context["otp_ttl_minutes"] = OTP_TTL_MINUTES
         return context
 
     def form_valid(self, form):
@@ -184,6 +199,7 @@ class PlatformPasswordResetVerifyView(FormView):
         user.set_password(new_password)
         user.save(update_fields=["password"])
         self.request.session.pop(_PLATFORM_RESET_EMAIL_SESSION_KEY, None)
+        self.request.session.pop(_PLATFORM_RESET_SENT_AT_SESSION_KEY, None)
         return super().form_valid(form)
 
 
@@ -217,6 +233,20 @@ class PlatformPasswordResetResendView(View):
                     purpose=EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET,
                     recipient_name=user.full_name,
                 )
+            else:
+                remaining = session_cooldown_remaining(
+                    request.session.get(_PLATFORM_RESET_SENT_AT_SESSION_KEY)
+                )
+                if remaining > 0:
+                    messages.error(
+                        request,
+                        f"Please wait {remaining} seconds before requesting a new code.",
+                    )
+                    return redirect("platform_admin:password_reset_verify")
+
+            request.session[_PLATFORM_RESET_SENT_AT_SESSION_KEY] = (
+                timezone.now().timestamp()
+            )
             messages.info(
                 request,
                 "If an active platform account matches that email, a new verification code has been sent.",

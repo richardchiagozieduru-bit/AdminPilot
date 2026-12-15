@@ -1,0 +1,49 @@
+<form method="post" action="{{ resend_url }}" style="margin-top: var(--space-3);">
+  {% csrf_token %}
+  <button type="submit"
+          id="resend-otp-btn"
+          class="btn btn--secondary"
+          data-cooldown="{{ resend_cooldown_seconds|default:0 }}"
+          {% if resend_cooldown_seconds %}disabled{% endif %}>
+    Resend verification code{% if resend_cooldown_seconds %} ({{ resend_cooldown_seconds }}s){% endif %}
+  </button>
+  <p id="resend-otp-status" class="field__help" aria-live="polite" style="margin-top: var(--space-1);">
+    {% if resend_cooldown_seconds %}
+      You can request a new code in <span id="resend-otp-seconds">{{ resend_cooldown_seconds }}</span>s.
+    {% else %}
+      Didn't get the code? You can request a new one now.
+    {% endif %}
+  </p>
+</form>
+
+<script>
+  (function () {
+    var btn = document.getElementById("resend-otp-btn");
+    var status = document.getElementById("resend-otp-status");
+    if (!btn || !status) return;
+    var remaining = parseInt(btn.getAttribute("data-cooldown") || "0", 10);
+    if (!remaining || remaining <= 0) return;
+
+    function render() {
+      if (remaining > 0) {
+        btn.disabled = true;
+        btn.textContent = "Resend verification code (" + remaining + "s)";
+        status.textContent = "You can request a new code in " + remaining + "s.";
+      } else {
+        btn.disabled = false;
+        btn.textContent = "Resend verification code";
+        status.textContent = "Didn't get the code? You can request a new one now.";
+      }
+    }
+
+    render();
+    var timer = window.setInterval(function () {
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = 0;
+        window.clearInterval(timer);
+      }
+      render();
+    }, 1000);
+  })();
+</script>

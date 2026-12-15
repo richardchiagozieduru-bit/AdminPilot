@@ -30,6 +30,39 @@ def _normalize_email(email):
     return (email or "").strip().lower()
 
 
+def get_resend_cooldown_remaining(email, purpose):
+    """Return whole seconds remaining before a new OTP may be sent, or 0 if ready."""
+    normalized = _normalize_email(email)
+    if not normalized:
+        return 0
+    latest = (
+        EmailVerificationCode.objects.filter(email=normalized, purpose=purpose)
+        .order_by("-created_at")
+        .first()
+    )
+    if latest is None:
+        return 0
+    elapsed = (timezone.now() - latest.created_at).total_seconds()
+    if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+        return max(1, int(OTP_RESEND_COOLDOWN_SECONDS - elapsed + 0.999))
+    return 0
+
+
+def session_cooldown_remaining(sent_at_ts):
+    """Return whole seconds remaining from a stored UTC timestamp, or 0 if elapsed."""
+    if sent_at_ts is None:
+        return 0
+    try:
+        elapsed = timezone.now().timestamp() - float(sent_at_ts)
+    except (TypeError, ValueError):
+        return 0
+    if elapsed < 0:
+        return OTP_RESEND_COOLDOWN_SECONDS
+    if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+        return max(1, int(OTP_RESEND_COOLDOWN_SECONDS - elapsed + 0.999))
+    return 0
+
+
 def _hash_code(purpose, email, code):
     payload = f"{purpose}:{_normalize_email(email)}:{code}".encode("utf-8")
     return hmac.new(

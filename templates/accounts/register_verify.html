@@ -23,10 +23,8 @@
     </div>
   </form>
 
-  <form method="post" action="{% url 'accounts:register_verify_resend' %}" style="margin-top: var(--space-3);">
-    {% csrf_token %}
-    <button type="submit" class="btn btn--secondary">Resend verification code</button>
-  </form>
+  {% url 'accounts:register_verify_resend' as resend_url %}
+  {% include "includes/otp_resend_countdown.html" with resend_url=resend_url %}
 
   <p class="public__footer">
     Wrong email address? <a href="{% url 'accounts:register' %}">Start registration again</a>

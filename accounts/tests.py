@@ -684,3 +684,53 @@ class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
         )
         resp = self.client.get(reverse("accounts:password_change"))
         self.assertEqual(resp.status_code, 403)
+
+    def test_resend_countdown_timer_for_registration_and_password_reset(self):
+        from core.models import EmailVerificationCode
+
+        # 1. Registration verify countdown
+        self.client.post(
+            reverse("accounts:register"),
+            {
+                "school_name": "Timer High",
+                "school_type": Institution.Type.SECONDARY,
+                "owner_name": "Tunde Bakare",
+                "owner_email": "tunde@timer.example",
+                "owner_phone": "",
+                "password1": "correct-horse-9",
+                "password2": "correct-horse-9",
+            },
+        )
+        reg_page = self.client.get(reverse("accounts:register_verify"))
+        self.assertEqual(reg_page.status_code, 200)
+        self.assertGreater(reg_page.context["resend_cooldown_seconds"], 0)
+        self.assertContains(reg_page, 'id="resend-otp-btn"')
+        self.assertContains(reg_page, "disabled")
+
+        EmailVerificationCode.objects.filter(email="tunde@timer.example").update(
+            created_at=timezone.now() - timedelta(seconds=65)
+        )
+        reg_ready = self.client.get(reverse("accounts:register_verify"))
+        self.assertEqual(reg_ready.context["resend_cooldown_seconds"], 0)
+        self.assertNotContains(reg_ready, 'id="resend-otp-btn" class="btn btn--secondary" data-cooldown="0" disabled')
+
+        # 2. Password reset verify countdown (approved account)
+        self.client.post(
+            reverse("accounts:password_reset"),
+            {"email": self.OWNER_EMAIL},
+        )
+        reset_page = self.client.get(reverse("accounts:password_reset_verify"))
+        self.assertEqual(reset_page.status_code, 200)
+        self.assertGreater(reset_page.context["resend_cooldown_seconds"], 0)
+        self.assertContains(reset_page, 'id="resend-otp-btn"')
+        self.assertContains(reset_page, "disabled")
+
+        # 3. Non-existent email gets identical countdown (no enumeration)
+        self.client.post(
+            reverse("accounts:password_reset"),
+            {"email": "nobody@nonexistent.example"},
+        )
+        anon_page = self.client.get(reverse("accounts:password_reset_verify"))
+        self.assertEqual(anon_page.status_code, 200)
+        self.assertGreater(anon_page.context["resend_cooldown_seconds"], 0)
+        self.assertContains(anon_page, "disabled")

@@ -327,6 +327,14 @@ class PlatformNotificationResetAndFeedbackTests(PlatformIsolationTestCase):
         self.assertIsNotNone(match)
         otp = match.group(1)
 
+        with CaptureQueriesContext(connection) as captured_get:
+            verify_get = self.client.get(reverse("platform_admin:password_reset_verify"))
+        self.assertEqual(verify_get.status_code, 200)
+        self.assertEqual(tenant_tables_in(captured_get.captured_queries), set())
+        self.assertGreater(verify_get.context["resend_cooldown_seconds"], 0)
+        self.assertContains(verify_get, 'id="resend-otp-btn"')
+        self.assertContains(verify_get, "disabled")
+
         with CaptureQueriesContext(connection) as captured_verify:
             post_verify = self.client.post(
                 reverse("platform_admin:password_reset_verify"),

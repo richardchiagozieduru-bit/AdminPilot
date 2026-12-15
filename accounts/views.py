@@ -16,6 +16,7 @@ from django.db import DatabaseError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_decode
 from django.views.generic import FormView, ListView, TemplateView, View
 
@@ -28,8 +29,11 @@ from core.middleware import auth_lookup_context, institution_db_context
 from core.mixins import RoleRequiredMixin
 from core.models import EmailVerificationCode
 from core.otp import (
+    OTP_TTL_MINUTES,
     CooldownError,
+    get_resend_cooldown_remaining,
     issue_verification_code,
+    session_cooldown_remaining,
     verify_verification_code,
 )
 from core.services import write_audit_log
@@ -61,6 +65,7 @@ logger = logging.getLogger(__name__)
 
 _PENDING_REGISTRATION_SESSION_KEY = "_pending_registration"
 _PASSWORD_RESET_EMAIL_SESSION_KEY = "_password_reset_email"
+_PASSWORD_RESET_SENT_AT_SESSION_KEY = "_password_reset_sent_at"
 
 
 class InstitutionRegisterView(FormView):
@@ -122,6 +127,11 @@ class RegistrationVerifyView(FormView):
         context = super().get_context_data(**kwargs)
         context["pending_email"] = self.pending["owner_email"]
         context["school_name"] = self.pending["school_name"]
+        context["resend_cooldown_seconds"] = get_resend_cooldown_remaining(
+            self.pending["owner_email"],
+            EmailVerificationCode.Purpose.REGISTRATION,
+        )
+        context["otp_ttl_minutes"] = OTP_TTL_MINUTES
         return context
 
     def form_valid(self, form):
@@ -270,6 +280,9 @@ class InstitutionPasswordResetView(FormView):
                     recipient_name=user.full_name,
                 )
         self.request.session[_PASSWORD_RESET_EMAIL_SESSION_KEY] = email
+        self.request.session[_PASSWORD_RESET_SENT_AT_SESSION_KEY] = (
+            timezone.now().timestamp()
+        )
         messages.info(
             self.request,
             "If an active account in an approved school matches that email, "
@@ -294,9 +307,17 @@ class InstitutionPasswordResetVerifyView(FormView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["reset_email"] = self.request.session.get(
-            _PASSWORD_RESET_EMAIL_SESSION_KEY, ""
+        reset_email = self.request.session.get(_PASSWORD_RESET_EMAIL_SESSION_KEY, "")
+        context["reset_email"] = reset_email
+        context["resend_cooldown_seconds"] = max(
+            get_resend_cooldown_remaining(
+                reset_email, EmailVerificationCode.Purpose.PASSWORD_RESET
+            ),
+            session_cooldown_remaining(
+                self.request.session.get(_PASSWORD_RESET_SENT_AT_SESSION_KEY)
+            ),
         )
+        context["otp_ttl_minutes"] = OTP_TTL_MINUTES
         return context
 
     def form_valid(self, form):
@@ -357,6 +378,7 @@ class InstitutionPasswordResetVerifyView(FormView):
             )
 
         self.request.session.pop(_PASSWORD_RESET_EMAIL_SESSION_KEY, None)
+        self.request.session.pop(_PASSWORD_RESET_SENT_AT_SESSION_KEY, None)
         return super().form_valid(form)
 
 
@@ -394,6 +416,18 @@ class InstitutionPasswordResetResendView(View):
                 purpose=EmailVerificationCode.Purpose.PASSWORD_RESET,
                 recipient_name=user.full_name,
             )
+        else:
+            remaining = session_cooldown_remaining(
+                request.session.get(_PASSWORD_RESET_SENT_AT_SESSION_KEY)
+            )
+            if remaining > 0:
+                messages.error(
+                    request,
+                    f"Please wait {remaining} seconds before requesting a new code.",
+                )
+                return redirect("accounts:password_reset_verify")
+
+        request.session[_PASSWORD_RESET_SENT_AT_SESSION_KEY] = timezone.now().timestamp()
         messages.info(
             request,
             "If an active account matches that email, a new verification code has been sent.",
