@@ -13,7 +13,7 @@ import logging
 from urllib.parse import quote
 
 from django.contrib import messages
-from django.contrib.auth import views as auth_views
+from django.contrib.auth import password_validation, views as auth_views
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError
@@ -28,14 +28,21 @@ from django.views.generic import FormView, ListView, TemplateView, View
 from core.emails import (
     send_institution_approved_email,
     send_institution_rejected_email,
+    send_verification_code_email,
 )
-from core.models import Institution
+from core.models import EmailVerificationCode, Institution
+from core.otp import (
+    CooldownError,
+    issue_verification_code,
+    verify_verification_code,
+)
 from core.tenant import no_institution_context
 
 from .forms import (
     FeedbackStatusForm,
     PlatformLoginForm,
     PlatformPasswordResetForm,
+    PlatformPasswordResetVerifyForm,
     PlatformSetPasswordForm,
     RejectInstitutionForm,
 )
@@ -87,20 +94,134 @@ class PlatformLogoutView(auth_views.LogoutView):
     next_page = reverse_lazy("platform_admin:login")
 
 
+_PLATFORM_RESET_EMAIL_SESSION_KEY = "_platform_password_reset_email"
+
+
 class PlatformPasswordResetView(FormView):
-    """`/platform/password-reset/` — Request password reset for a PlatformUser."""
+    """`/platform/password-reset/` — Send 6-digit OTP for a PlatformUser."""
 
     template_name = "platform_admin/password_reset.html"
     form_class = PlatformPasswordResetForm
-    success_url = reverse_lazy("platform_admin:password_reset_done")
+    success_url = reverse_lazy("platform_admin:password_reset_verify")
 
     def dispatch(self, request, *args, **kwargs):
         with no_institution_context():
             return super().dispatch(request, *args, **kwargs)
 
     def form_valid(self, form):
+        email = form.cleaned_data["email"].strip().lower()
         form.save(request=self.request)
+        self.request.session[_PLATFORM_RESET_EMAIL_SESSION_KEY] = email
+        messages.info(
+            self.request,
+            "If an active platform account matches that email, "
+            "a 6-digit verification code has been sent.",
+        )
         return super().form_valid(form)
+
+
+class PlatformPasswordResetVerifyView(FormView):
+    """`/platform/password-reset/verify/` — Verify 6-digit OTP and reset PlatformUser password."""
+
+    template_name = "platform_admin/password_reset_verify.html"
+    form_class = PlatformPasswordResetVerifyForm
+    success_url = reverse_lazy("platform_admin:password_reset_complete")
+
+    def dispatch(self, request, *args, **kwargs):
+        with no_institution_context():
+            return super().dispatch(request, *args, **kwargs)
+
+    def get_initial(self):
+        initial = super().get_initial()
+        session_email = self.request.session.get(_PLATFORM_RESET_EMAIL_SESSION_KEY, "")
+        if session_email:
+            initial["email"] = session_email
+        return initial
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["reset_email"] = self.request.session.get(
+            _PLATFORM_RESET_EMAIL_SESSION_KEY, ""
+        )
+        return context
+
+    def form_valid(self, form):
+        email = form.cleaned_data["email"].strip().lower()
+        code = form.cleaned_data["code"]
+        new_password = form.cleaned_data["new_password1"]
+
+        ok, err_msg = verify_verification_code(
+            email,
+            EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET,
+            code,
+            consume=False,
+        )
+        if not ok:
+            form.add_error("code", err_msg)
+            return self.form_invalid(form)
+
+        user = PlatformUser.objects.filter(email__iexact=email, is_active=True).first()
+        if user is None or not user.has_usable_password():
+            form.add_error("code", "Invalid or expired verification code.")
+            return self.form_invalid(form)
+
+        try:
+            password_validation.validate_password(new_password, user=user)
+        except ValidationError as error:
+            form.add_error("new_password1", error)
+            return self.form_invalid(form)
+
+        ok, err_msg = verify_verification_code(
+            email,
+            EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET,
+            code,
+            consume=True,
+        )
+        if not ok:
+            form.add_error("code", err_msg)
+            return self.form_invalid(form)
+
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        self.request.session.pop(_PLATFORM_RESET_EMAIL_SESSION_KEY, None)
+        return super().form_valid(form)
+
+
+class PlatformPasswordResetResendView(View):
+    """POST `/platform/password-reset/verify/resend/` — Resend platform OTP."""
+
+    def post(self, request):
+        with no_institution_context():
+            email = (
+                request.session.get(_PLATFORM_RESET_EMAIL_SESSION_KEY) or ""
+            ).strip().lower()
+            if not email:
+                return redirect("platform_admin:password_reset")
+
+            user = PlatformUser.objects.filter(
+                email__iexact=email, is_active=True
+            ).first()
+            if user is not None and user.has_usable_password():
+                try:
+                    _, code = issue_verification_code(
+                        email,
+                        EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET,
+                        enforce_cooldown=True,
+                    )
+                except CooldownError as exc:
+                    messages.error(request, str(exc))
+                    return redirect("platform_admin:password_reset_verify")
+                send_verification_code_email(
+                    email=user.email,
+                    code=code,
+                    purpose=EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET,
+                    recipient_name=user.full_name,
+                )
+            messages.info(
+                request,
+                "If an active platform account matches that email, a new verification code has been sent.",
+            )
+            return redirect("platform_admin:password_reset_verify")
 
 
 class PlatformPasswordResetDoneView(TemplateView):

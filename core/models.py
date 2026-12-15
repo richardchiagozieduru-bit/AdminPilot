@@ -189,3 +189,38 @@ class AuditLog(TenantScopedModel):
     def __str__(self):
         ts = f"{self.created_at:%Y-%m-%d %H:%M}" if self.created_at else "unsaved"
         return f"{ts} {self.action}"
+
+
+class EmailVerificationCode(models.Model):
+    """Hashed 6-digit OTP codes for pre-login registration and password resets.
+
+    Deliberately non-tenant-scoped (`db_table = "email_verification_codes"`):
+    these verify email ownership before an institution is registered or before a
+    user is logged in, and carry zero student/billing data.
+    """
+
+    class Purpose(models.TextChoices):
+        REGISTRATION = "registration", "School Registration"
+        PASSWORD_RESET = "password_reset", "Account Password Reset"
+        PLATFORM_PASSWORD_RESET = "platform_password_reset", "Platform Password Reset"
+
+    email = models.EmailField(db_index=True)
+    purpose = models.CharField(max_length=32, choices=Purpose.choices, db_index=True)
+    code_hash = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "email_verification_codes"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(
+                fields=("email", "purpose", "used_at"),
+                name="ix_otp_lookup",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.purpose} OTP for {self.email}"

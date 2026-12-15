@@ -14,6 +14,16 @@ urlpatterns = [
     # Auth & Registration
     path("register/", views.InstitutionRegisterView.as_view(), name="register"),
     path(
+        "register/verify/",
+        views.RegistrationVerifyView.as_view(),
+        name="register_verify",
+    ),
+    path(
+        "register/verify/resend/",
+        views.RegistrationResendCodeView.as_view(),
+        name="register_verify_resend",
+    ),
+    path(
         "register/pending/",
         views.RegistrationPendingView.as_view(),
         name="register_pending",
@@ -24,6 +34,16 @@ urlpatterns = [
         "password-reset/",
         views.InstitutionPasswordResetView.as_view(),
         name="password_reset",
+    ),
+    path(
+        "password-reset/verify/",
+        views.InstitutionPasswordResetVerifyView.as_view(),
+        name="password_reset_verify",
+    ),
+    path(
+        "password-reset/verify/resend/",
+        views.InstitutionPasswordResetResendView.as_view(),
+        name="password_reset_resend",
     ),
     path(
         "password-reset/sent/",

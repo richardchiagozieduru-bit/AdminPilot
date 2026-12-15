@@ -1,0 +1,11 @@
+Hello{% if recipient_name %} {{ recipient_name }}{% endif %},
+
+{{ intro }}
+
+Your 6-digit verification code is:
+
+    {{ code }}
+
+This code expires in {{ ttl_minutes }} minutes. {{ outro }}
+
+— {{ brand }}

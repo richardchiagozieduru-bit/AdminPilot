@@ -1,0 +1,34 @@
+{% extends "base_public.html" %}
+
+{% block title %}Verify your email · AdminPilot{% endblock %}
+{% block lede %}Enter the 6-digit verification code sent to {{ pending_email }}.{% endblock %}
+
+{% block content %}
+  <h1>Verify your email</h1>
+  <p>
+    We sent a 6-digit verification code to <strong>{{ pending_email }}</strong>
+    to confirm your registration for <strong>{{ school_name }}</strong>. The
+    code expires in 10 minutes.
+  </p>
+
+  {% include "includes/form_errors.html" %}
+
+  <form method="post" class="form" novalidate>
+    {% csrf_token %}
+    {% for field in form %}
+      {% include "includes/field.html" %}
+    {% endfor %}
+    <div class="form-actions">
+      <button type="submit" class="btn btn--primary">Verify &amp; submit school</button>
+    </div>
+  </form>
+
+  <form method="post" action="{% url 'accounts:register_verify_resend' %}" style="margin-top: var(--space-3);">
+    {% csrf_token %}
+    <button type="submit" class="btn btn--secondary">Resend verification code</button>
+  </form>
+
+  <p class="public__footer">
+    Wrong email address? <a href="{% url 'accounts:register' %}">Start registration again</a>
+  </p>
+{% endblock %}

@@ -50,8 +50,18 @@ def _derive_code(name, existing_codes):
 
 @transaction.atomic
 def register_institution(
-    *, school_name, school_type, owner_name, owner_email, owner_phone, password
+    *,
+    school_name,
+    school_type,
+    owner_name,
+    owner_email,
+    owner_phone,
+    password=None,
+    password_hash=None,
 ):
+    if not password and not password_hash:
+        raise ValueError("Either password or password_hash is required.")
+
     existing_codes = set(Institution.objects.values_list("code", flat=True))
 
     institution = Institution.objects.create(
@@ -64,13 +74,16 @@ def register_institution(
     )
 
     with institution_db_context(institution.pk):
-        User.objects.create_owner(
+        owner = User.objects.create_owner(
             email=owner_email,
             institution=institution,
-            password=password,
+            password=None if password_hash else password,
             full_name=owner_name,
             phone=owner_phone,
         )
+        if password_hash:
+            owner.password = password_hash
+            owner.save(update_fields=["password"])
 
     return institution
 

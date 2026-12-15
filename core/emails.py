@@ -134,3 +134,52 @@ def send_feedback_superadmin_alert(feedback, request=None):
         recipients=recipients,
         reply_to=[feedback.sender_email] if feedback.sender_email else None,
     )
+
+
+def send_verification_code_email(
+    email, code, purpose, recipient_name="", ttl_minutes=10
+):
+    from core.models import EmailVerificationCode
+
+    configs = {
+        EmailVerificationCode.Purpose.REGISTRATION: {
+            "subject": "Verify your email for AdminPilot",
+            "intro": (
+                f"We received a registration request using {email}. "
+                "Enter the verification code below to complete your school's application:"
+            ),
+            "outro": "If you didn't start a registration, you can ignore this email.",
+            "brand": "AdminPilot",
+        },
+        EmailVerificationCode.Purpose.PASSWORD_RESET: {
+            "subject": "Your AdminPilot password reset code",
+            "intro": (
+                f"We received a request to reset the AdminPilot password for {email}. "
+                "Enter this code on the verification page to choose a new password:"
+            ),
+            "outro": "If you didn't ask for this, you can ignore this email — your password stays as it is.",
+            "brand": "AdminPilot",
+        },
+        EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET: {
+            "subject": "Your AdminPilot Platform password reset code",
+            "intro": (
+                f"We received a request to reset the AdminPilot Platform password for {email}. "
+                "Enter this code on the platform verification page to choose a new password:"
+            ),
+            "outro": "If you didn't ask for this, you can ignore this email — your password stays as it is.",
+            "brand": "AdminPilot Platform",
+        },
+    }
+    cfg = configs[purpose]
+    body = render_to_string(
+        "emails/verification_code.txt",
+        {
+            "recipient_name": recipient_name,
+            "intro": cfg["intro"],
+            "code": code,
+            "ttl_minutes": ttl_minutes,
+            "outro": cfg["outro"],
+            "brand": cfg["brand"],
+        },
+    )
+    return _send_safe(subject=cfg["subject"], body=body, recipients=[email])

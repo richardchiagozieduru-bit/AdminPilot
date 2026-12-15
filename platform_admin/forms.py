@@ -7,15 +7,13 @@ the URL. Nothing here imports a tenant-scoped model.
 """
 
 from django import forms
+from django.contrib.auth import password_validation
 from django.contrib.auth.forms import AuthenticationForm, SetPasswordForm
-from django.contrib.auth.tokens import default_token_generator
-from django.template.loader import render_to_string
-from django.urls import reverse
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
 
-from core.emails import _build_absolute_url, _send_safe
+from core.emails import send_verification_code_email
 from core.forms import AccessibleFormMixin
+from core.models import EmailVerificationCode
+from core.otp import issue_verification_code
 
 from .models import FeedbackSubmission, PlatformUser
 
@@ -70,29 +68,71 @@ class PlatformPasswordResetForm(AccessibleFormMixin, forms.Form):
     )
 
     def save(self, request=None):
-        email = self.cleaned_data["email"].strip()
+        email = self.cleaned_data["email"].strip().lower()
         users = PlatformUser.objects.filter(email__iexact=email, is_active=True)
         for user in users:
             if not user.has_usable_password():
                 continue
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            token = default_token_generator.make_token(user)
-            reset_path = reverse(
-                "platform_admin:password_reset_confirm",
-                kwargs={"uidb64": uid, "token": token},
+            _, code = issue_verification_code(
+                email, EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET
             )
-            body = render_to_string(
-                "platform_admin/password_reset_email.txt",
-                {
-                    "user": user,
-                    "reset_url": _build_absolute_url(request, reset_path),
-                },
+            send_verification_code_email(
+                email=user.email,
+                code=code,
+                purpose=EmailVerificationCode.Purpose.PLATFORM_PASSWORD_RESET,
+                recipient_name=user.full_name,
             )
-            _send_safe(
-                subject="Reset your AdminPilot Platform password",
-                body=body,
-                recipients=[user.email],
-            )
+
+
+class PlatformPasswordResetVerifyForm(AccessibleFormMixin, forms.Form):
+    """Verify a 6-digit OTP and set a new PlatformUser password."""
+
+    email = forms.EmailField(
+        label="Platform email",
+        widget=forms.EmailInput(attrs={"autocomplete": "email"}),
+    )
+    code = forms.CharField(
+        label="6-digit verification code",
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "autofocus": True,
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "placeholder": "123456",
+            }
+        ),
+    )
+    new_password1 = forms.CharField(
+        label="New password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+    new_password2 = forms.CharField(
+        label="Confirm new password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip()
+        if not (len(code) == 6 and code.isdigit()):
+            raise forms.ValidationError("Enter the 6-digit numeric verification code.")
+        return code
+
+    def clean(self):
+        cleaned = super().clean()
+        p1 = cleaned.get("new_password1")
+        p2 = cleaned.get("new_password2")
+        if p1 and p2 and p1 != p2:
+            self.add_error("new_password2", "The two passwords do not match.")
+        elif p1:
+            try:
+                password_validation.validate_password(p1)
+            except forms.ValidationError as error:
+                self.add_error("new_password1", error)
+        return cleaned
 
 
 class PlatformSetPasswordForm(AccessibleFormMixin, SetPasswordForm):

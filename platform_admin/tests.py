@@ -310,39 +310,37 @@ class PlatformNotificationResetAndFeedbackTests(PlatformIsolationTestCase):
         self.assertRedirects(login_resp, feedback_url)
 
     def test_platform_password_reset_flow_touches_no_tenant_tables(self):
+        import re
+
         mail.outbox.clear()
         with CaptureQueriesContext(connection) as captured:
             resp = self.client.post(
                 reverse("platform_admin:password_reset"),
                 {"email": "reviewer@adminpilot.test"},
             )
-            self.assertRedirects(resp, reverse("platform_admin:password_reset_done"))
+            self.assertRedirects(resp, reverse("platform_admin:password_reset_verify"))
         self.assertEqual(tenant_tables_in(captured.captured_queries), set())
         self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("We received a request", mail.outbox[0].body)
 
-        import re
-
-        match = re.search(r"(/platform/password-reset/confirm/[^\s]+)", mail.outbox[0].body)
+        match = re.search(r"\b(\d{6})\b", mail.outbox[0].body)
         self.assertIsNotNone(match)
-        confirm_path = match.group(1)
+        otp = match.group(1)
 
-        # Confirm view redirects token URL -> session-backed set-password URL
-        get_confirm = self.client.get(confirm_path, follow=True)
-        self.assertEqual(get_confirm.status_code, 200)
-        set_url = get_confirm.redirect_chain[-1][0]
-
-        with CaptureQueriesContext(connection) as captured_confirm:
-            post_confirm = self.client.post(
-                set_url,
+        with CaptureQueriesContext(connection) as captured_verify:
+            post_verify = self.client.post(
+                reverse("platform_admin:password_reset_verify"),
                 {
+                    "email": "reviewer@adminpilot.test",
+                    "code": otp,
                     "new_password1": "Platform-Reset-2026!",
                     "new_password2": "Platform-Reset-2026!",
                 },
             )
         self.assertRedirects(
-            post_confirm, reverse("platform_admin:password_reset_complete")
+            post_verify, reverse("platform_admin:password_reset_complete")
         )
-        self.assertEqual(tenant_tables_in(captured_confirm.captured_queries), set())
+        self.assertEqual(tenant_tables_in(captured_verify.captured_queries), set())
 
         self.assertTrue(
             self.client.login(

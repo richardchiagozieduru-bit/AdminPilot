@@ -7,28 +7,42 @@ Everything here is either public/token-gated or Owner-only staff management.
 import logging
 
 from django.contrib import messages
-from django.contrib.auth import login, views as auth_views
+from django.contrib.auth import login, password_validation, views as auth_views
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.tokens import default_token_generator
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_decode
-from django.views.generic import FormView, ListView, TemplateView
+from django.views.generic import FormView, ListView, TemplateView, View
 
-from core.emails import send_new_school_superadmin_alert, send_staff_invite_email
+from core.emails import (
+    send_new_school_superadmin_alert,
+    send_staff_invite_email,
+    send_verification_code_email,
+)
 from core.middleware import auth_lookup_context, institution_db_context
 from core.mixins import RoleRequiredMixin
+from core.models import EmailVerificationCode
+from core.otp import (
+    CooldownError,
+    issue_verification_code,
+    verify_verification_code,
+)
 from core.services import write_audit_log
 
 from .forms import (
     DirectTeacherCreateForm,
     InstitutionLoginForm,
     InstitutionPasswordChangeForm,
+    InstitutionPasswordResetCodeRequestForm,
     InstitutionPasswordResetForm,
+    InstitutionPasswordResetVerifyForm,
     InstitutionRegistrationForm,
+    RegistrationVerifyCodeForm,
     UserAcceptInviteForm,
     UserInviteForm,
     UserUpdateForm,
@@ -45,12 +59,16 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
+_PENDING_REGISTRATION_SESSION_KEY = "_pending_registration"
+_PASSWORD_RESET_EMAIL_SESSION_KEY = "_password_reset_email"
+
+
 class InstitutionRegisterView(FormView):
-    """Public self-serve registration (docs/03_Views_and_Endpoints.md)."""
+    """Public self-serve registration: Step 1 stores details in session & emails 6-digit OTP."""
 
     template_name = "accounts/register.html"
     form_class = InstitutionRegistrationForm
-    success_url = reverse_lazy("accounts:register_pending")
+    success_url = reverse_lazy("accounts:register_verify")
 
     def dispatch(self, request, *args, **kwargs):
         if request.user.is_authenticated:
@@ -59,14 +77,93 @@ class InstitutionRegisterView(FormView):
 
     def form_valid(self, form):
         data = form.cleaned_data
+        email = data["owner_email"].strip().lower()
+        self.request.session[_PENDING_REGISTRATION_SESSION_KEY] = {
+            "school_name": data["school_name"],
+            "school_type": data["school_type"],
+            "owner_name": data["owner_name"],
+            "owner_email": email,
+            "owner_phone": data["owner_phone"],
+            "password_hash": make_password(data["password1"]),
+        }
+        _, code = issue_verification_code(
+            email, EmailVerificationCode.Purpose.REGISTRATION
+        )
+        send_verification_code_email(
+            email=email,
+            code=code,
+            purpose=EmailVerificationCode.Purpose.REGISTRATION,
+            recipient_name=data["owner_name"],
+        )
+        messages.info(
+            self.request,
+            f"We sent a 6-digit verification code to {email}. Enter it below to finish registering.",
+        )
+        return super().form_valid(form)
+
+
+class RegistrationVerifyView(FormView):
+    """Public self-serve registration: Step 2 verifies 6-digit OTP and creates the school."""
+
+    template_name = "accounts/register_verify.html"
+    form_class = RegistrationVerifyCodeForm
+    success_url = reverse_lazy("accounts:register_pending")
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            return redirect("core:dashboard")
+        self.pending = request.session.get(_PENDING_REGISTRATION_SESSION_KEY)
+        if not self.pending or not self.pending.get("owner_email"):
+            messages.info(request, "Start by filling out your school's registration form.")
+            return redirect("accounts:register")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["pending_email"] = self.pending["owner_email"]
+        context["school_name"] = self.pending["school_name"]
+        return context
+
+    def form_valid(self, form):
+        email = self.pending["owner_email"]
+        code = form.cleaned_data["code"]
+        ok, err_msg = verify_verification_code(
+            email,
+            EmailVerificationCode.Purpose.REGISTRATION,
+            code,
+            consume=False,
+        )
+        if not ok:
+            form.add_error("code", err_msg)
+            return self.form_invalid(form)
+
+        with auth_lookup_context():
+            if User.objects.filter(email__iexact=email).exists():
+                self.request.session.pop(_PENDING_REGISTRATION_SESSION_KEY, None)
+                messages.error(
+                    self.request,
+                    "An account with this email already exists. Please sign in instead.",
+                )
+                return redirect("accounts:register")
+
+        ok, err_msg = verify_verification_code(
+            email,
+            EmailVerificationCode.Purpose.REGISTRATION,
+            code,
+            consume=True,
+        )
+        if not ok:
+            form.add_error("code", err_msg)
+            return self.form_invalid(form)
+
         try:
             institution = register_institution(
-                school_name=data["school_name"],
-                school_type=data["school_type"],
-                owner_name=data["owner_name"],
-                owner_email=data["owner_email"],
-                owner_phone=data["owner_phone"],
-                password=data["password1"],
+                school_name=self.pending["school_name"],
+                school_type=self.pending["school_type"],
+                owner_name=self.pending["owner_name"],
+                owner_email=email,
+                owner_phone=self.pending["owner_phone"],
+                password_hash=self.pending["password_hash"],
             )
         except DatabaseError:
             logger.exception("Institution registration failed")
@@ -76,12 +173,41 @@ class InstitutionRegisterView(FormView):
                 "Please try again.",
             )
             return self.form_invalid(form)
+
+        self.request.session.pop(_PENDING_REGISTRATION_SESSION_KEY, None)
         send_new_school_superadmin_alert(
             institution,
-            owner_name=data["owner_name"],
+            owner_name=self.pending["owner_name"],
             request=self.request,
         )
         return super().form_valid(form)
+
+
+class RegistrationResendCodeView(View):
+    """POST `/register/verify/resend/` — Resend 6-digit registration OTP with cooldown."""
+
+    def post(self, request):
+        pending = request.session.get(_PENDING_REGISTRATION_SESSION_KEY)
+        if not pending or not pending.get("owner_email"):
+            return redirect("accounts:register")
+        email = pending["owner_email"]
+        try:
+            _, code = issue_verification_code(
+                email,
+                EmailVerificationCode.Purpose.REGISTRATION,
+                enforce_cooldown=True,
+            )
+        except CooldownError as exc:
+            messages.error(request, str(exc))
+        else:
+            send_verification_code_email(
+                email=email,
+                code=code,
+                purpose=EmailVerificationCode.Purpose.REGISTRATION,
+                recipient_name=pending.get("owner_name", ""),
+            )
+            messages.success(request, f"A new verification code was sent to {email}.")
+        return redirect("accounts:register_verify")
 
 
 class RegistrationPendingView(TemplateView):
@@ -116,16 +242,163 @@ class InstitutionLogoutView(auth_views.LogoutView):
     next_page = reverse_lazy("accounts:login")
 
 
-class InstitutionPasswordResetView(auth_views.PasswordResetView):
+class InstitutionPasswordResetView(FormView):
+    """`/password-reset/` — Send 6-digit OTP for active users in approved institutions."""
+
     template_name = "accounts/password_reset.html"
-    form_class = InstitutionPasswordResetForm
-    email_template_name = "accounts/password_reset_email.txt"
-    subject_template_name = "accounts/password_reset_subject.txt"
-    success_url = reverse_lazy("accounts:password_reset_done")
+    form_class = InstitutionPasswordResetCodeRequestForm
+    success_url = reverse_lazy("accounts:password_reset_verify")
 
     def form_valid(self, form):
+        email = form.cleaned_data["email"].strip().lower()
         with auth_lookup_context():
-            return super().form_valid(form)
+            candidates = list(
+                User.objects.select_related("institution").filter(
+                    email__iexact=email,
+                    is_active=True,
+                )
+            )
+        for user in candidates:
+            if user.has_usable_password() and user.institution.is_active_tenant:
+                _, code = issue_verification_code(
+                    email, EmailVerificationCode.Purpose.PASSWORD_RESET
+                )
+                send_verification_code_email(
+                    email=user.email,
+                    code=code,
+                    purpose=EmailVerificationCode.Purpose.PASSWORD_RESET,
+                    recipient_name=user.full_name,
+                )
+        self.request.session[_PASSWORD_RESET_EMAIL_SESSION_KEY] = email
+        messages.info(
+            self.request,
+            "If an active account in an approved school matches that email, "
+            "a 6-digit verification code has been sent.",
+        )
+        return super().form_valid(form)
+
+
+class InstitutionPasswordResetVerifyView(FormView):
+    """`/password-reset/verify/` — Verify 6-digit OTP and set a new password."""
+
+    template_name = "accounts/password_reset_verify.html"
+    form_class = InstitutionPasswordResetVerifyForm
+    success_url = reverse_lazy("accounts:password_reset_complete")
+
+    def get_initial(self):
+        initial = super().get_initial()
+        session_email = self.request.session.get(_PASSWORD_RESET_EMAIL_SESSION_KEY, "")
+        if session_email:
+            initial["email"] = session_email
+        return initial
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["reset_email"] = self.request.session.get(
+            _PASSWORD_RESET_EMAIL_SESSION_KEY, ""
+        )
+        return context
+
+    def form_valid(self, form):
+        email = form.cleaned_data["email"].strip().lower()
+        code = form.cleaned_data["code"]
+        new_password = form.cleaned_data["new_password1"]
+
+        ok, err_msg = verify_verification_code(
+            email,
+            EmailVerificationCode.Purpose.PASSWORD_RESET,
+            code,
+            consume=False,
+        )
+        if not ok:
+            form.add_error("code", err_msg)
+            return self.form_invalid(form)
+
+        with auth_lookup_context():
+            user = (
+                User.objects.select_related("institution")
+                .filter(email__iexact=email, is_active=True)
+                .first()
+            )
+        if (
+            user is None
+            or not user.has_usable_password()
+            or not user.institution.is_active_tenant
+        ):
+            form.add_error("code", "Invalid or expired verification code.")
+            return self.form_invalid(form)
+
+        try:
+            password_validation.validate_password(new_password, user=user)
+        except ValidationError as error:
+            form.add_error("new_password1", error)
+            return self.form_invalid(form)
+
+        with institution_db_context(user.institution_id):
+            ok, err_msg = verify_verification_code(
+                email,
+                EmailVerificationCode.Purpose.PASSWORD_RESET,
+                code,
+                consume=True,
+            )
+            if not ok:
+                form.add_error("code", err_msg)
+                return self.form_invalid(form)
+            user.set_password(new_password)
+            user.save(update_fields=["password"])
+            write_audit_log(
+                institution_id=user.institution_id,
+                actor=user,
+                action="user.password_reset",
+                summary=f"Reset password for {user.full_name}",
+                target_type="User",
+                target_id=str(user.pk),
+                ip_address=self.request.META.get("REMOTE_ADDR"),
+            )
+
+        self.request.session.pop(_PASSWORD_RESET_EMAIL_SESSION_KEY, None)
+        return super().form_valid(form)
+
+
+class InstitutionPasswordResetResendView(View):
+    """POST `/password-reset/verify/resend/` — Resend school password reset OTP."""
+
+    def post(self, request):
+        email = (request.session.get(_PASSWORD_RESET_EMAIL_SESSION_KEY) or "").strip().lower()
+        if not email:
+            return redirect("accounts:password_reset")
+
+        with auth_lookup_context():
+            user = (
+                User.objects.select_related("institution")
+                .filter(email__iexact=email, is_active=True)
+                .first()
+            )
+        if (
+            user is not None
+            and user.has_usable_password()
+            and user.institution.is_active_tenant
+        ):
+            try:
+                _, code = issue_verification_code(
+                    email,
+                    EmailVerificationCode.Purpose.PASSWORD_RESET,
+                    enforce_cooldown=True,
+                )
+            except CooldownError as exc:
+                messages.error(request, str(exc))
+                return redirect("accounts:password_reset_verify")
+            send_verification_code_email(
+                email=user.email,
+                code=code,
+                purpose=EmailVerificationCode.Purpose.PASSWORD_RESET,
+                recipient_name=user.full_name,
+            )
+        messages.info(
+            request,
+            "If an active account matches that email, a new verification code has been sent.",
+        )
+        return redirect("accounts:password_reset_verify")
 
 
 class InstitutionPasswordResetDoneView(auth_views.PasswordResetDoneView):

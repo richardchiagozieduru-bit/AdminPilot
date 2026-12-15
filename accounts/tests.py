@@ -2,8 +2,13 @@
 Phase 2 exit conditions, registration, login, and Phase 8 User Management & Permission Matrix audit.
 """
 
+from datetime import timedelta
+import re
+
+from django.core import mail
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User
 from accounts.services import (
@@ -21,7 +26,13 @@ from platform_admin.models import PlatformUser
 
 
 class RegistrationFormTests(TestCase):
+    def _extract_otp(self, body):
+        match = re.search(r"\b(\d{6})\b", body)
+        self.assertIsNotNone(match, f"No 6-digit OTP found in email body:\n{body}")
+        return match.group(1)
+
     def test_registration_creates_pending_institution_and_inactive_owner(self):
+        mail.outbox.clear()
         response = self.client.post(
             reverse("accounts:register"),
             {
@@ -34,7 +45,20 @@ class RegistrationFormTests(TestCase):
                 "password2": "correct-horse-9",
             },
         )
-        self.assertRedirects(response, reverse("accounts:register_pending"))
+        self.assertRedirects(response, reverse("accounts:register_verify"))
+        self.assertFalse(
+            Institution.objects.filter(name="Sunrise Academy").exists(),
+            "Institution must not be created until OTP is verified.",
+        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["ada@sunrise.example"])
+        otp = self._extract_otp(mail.outbox[0].body)
+
+        verify_resp = self.client.post(
+            reverse("accounts:register_verify"),
+            {"code": otp},
+        )
+        self.assertRedirects(verify_resp, reverse("accounts:register_pending"))
 
         institution = Institution.objects.get(name="Sunrise Academy")
         self.assertEqual(institution.status, Institution.Status.PENDING)
@@ -46,6 +70,7 @@ class RegistrationFormTests(TestCase):
             owner.is_active,
             "The Owner must stay inactive until a Super Admin approves.",
         )
+        self.assertTrue(owner.check_password("correct-horse-9"))
 
     def test_registration_rejects_duplicate_email(self):
         register_institution(
@@ -424,8 +449,13 @@ class UserManagementAndPermissionTests(ApprovedSchoolTestCase):
 
 
 class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
-    def test_registration_emails_active_superadmins_only(self):
-        from django.core import mail
+    def _extract_otp(self, body):
+        match = re.search(r"\b(\d{6})\b", body)
+        self.assertIsNotNone(match, f"No 6-digit OTP found in email body:\n{body}")
+        return match.group(1)
+
+    def test_registration_emails_active_superadmins_only_after_otp_verification(self):
+        from core.models import EmailVerificationCode
 
         PlatformUser.objects.create_user(
             email="inactive.admin@adminpilot.test",
@@ -447,7 +477,40 @@ class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
                 "password2": "correct-horse-9",
             },
         )
-        self.assertRedirects(response, reverse("accounts:register_pending"))
+        self.assertRedirects(response, reverse("accounts:register_verify"))
+        self.assertEqual(len(mail.outbox), 1)
+        otp = self._extract_otp(mail.outbox[0].body)
+        self.assertIn("We received", mail.outbox[0].body)
+        mail.outbox.clear()
+
+        # Cooldown blocks immediate resend
+        resend_early = self.client.post(
+            reverse("accounts:register_verify_resend"), follow=True
+        )
+        self.assertContains(resend_early, "Please wait")
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Simulate elapsed cooldown -> resend issues new code and invalidates old code
+        EmailVerificationCode.objects.filter(
+            email="chidi@brighthorizon.example"
+        ).update(created_at=timezone.now() - timedelta(seconds=65))
+        self.client.post(reverse("accounts:register_verify_resend"))
+        self.assertEqual(len(mail.outbox), 1)
+        new_otp = self._extract_otp(mail.outbox[0].body)
+        mail.outbox.clear()
+
+        if new_otp != otp:
+            bad_old = self.client.post(
+                reverse("accounts:register_verify"), {"code": otp}
+            )
+            self.assertEqual(bad_old.status_code, 200)
+            self.assertContains(bad_old, "Invalid verification code")
+
+        verify_resp = self.client.post(
+            reverse("accounts:register_verify"), {"code": new_otp}
+        )
+        self.assertRedirects(verify_resp, reverse("accounts:register_pending"))
+
         self.assertEqual(len(mail.outbox), 1)
         alert = mail.outbox[0]
         self.assertEqual(alert.to, ["reviewer@adminpilot.test"])
@@ -456,9 +519,39 @@ class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
         self.assertIn("/platform/institutions/", alert.body)
         self.assertIn("/platform/login/", alert.body)
 
-    def test_invite_emails_invited_user(self):
-        from django.core import mail
+    def test_registration_otp_locks_after_five_wrong_attempts(self):
+        mail.outbox.clear()
+        self.client.post(
+            reverse("accounts:register"),
+            {
+                "school_name": "Attempt Guard Academy",
+                "school_type": Institution.Type.PRIMARY,
+                "owner_name": "Ngozi Nnadi",
+                "owner_email": "ngozi@attemptguard.example",
+                "owner_phone": "",
+                "password1": "correct-horse-9",
+                "password2": "correct-horse-9",
+            },
+        )
+        real_otp = self._extract_otp(mail.outbox[0].body)
+        wrong_otp = "000000" if real_otp != "000000" else "999999"
 
+        for _ in range(5):
+            resp = self.client.post(
+                reverse("accounts:register_verify"), {"code": wrong_otp}
+            )
+            self.assertEqual(resp.status_code, 200)
+
+        # Even the previously valid OTP is now invalidated after 5 failures
+        blocked = self.client.post(
+            reverse("accounts:register_verify"), {"code": real_otp}
+        )
+        self.assertEqual(blocked.status_code, 200)
+        self.assertFalse(
+            Institution.objects.filter(name="Attempt Guard Academy").exists()
+        )
+
+    def test_invite_emails_invited_user(self):
         self.sign_in_owner()
         mail.outbox.clear()
         response = self.client.post(
@@ -475,9 +568,7 @@ class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
         self.assertEqual(msg.to, ["bola.bursar@sunrise.example"])
         self.assertIn("/settings/users/accept/", msg.body)
 
-    def test_password_reset_skips_pending_school_and_sends_for_approved(self):
-        from django.core import mail
-
+    def test_password_reset_otp_skips_pending_school_and_resets_approved(self):
         register_institution(
             school_name="Unapproved School",
             school_type=Institution.Type.PRIMARY,
@@ -492,16 +583,63 @@ class EmailAndPasswordManagementTests(ApprovedSchoolTestCase):
             reverse("accounts:password_reset"),
             {"email": "pending.owner@example.test"},
         )
-        self.assertRedirects(resp_pending, reverse("accounts:password_reset_done"))
+        self.assertRedirects(resp_pending, reverse("accounts:password_reset_verify"))
         self.assertEqual(len(mail.outbox), 0)
 
         resp_approved = self.client.post(
             reverse("accounts:password_reset"),
             {"email": self.OWNER_EMAIL},
         )
-        self.assertRedirects(resp_approved, reverse("accounts:password_reset_done"))
+        self.assertRedirects(resp_approved, reverse("accounts:password_reset_verify"))
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.OWNER_EMAIL])
+        self.assertIn("We received a request", mail.outbox[0].body)
+        otp = self._extract_otp(mail.outbox[0].body)
+
+        # Password mismatch must NOT consume the valid OTP
+        mismatch = self.client.post(
+            reverse("accounts:password_reset_verify"),
+            {
+                "email": self.OWNER_EMAIL,
+                "code": otp,
+                "new_password1": "brand-new-pass-88",
+                "new_password2": "different-pass-88",
+            },
+        )
+        self.assertEqual(mismatch.status_code, 200)
+        self.assertContains(mismatch, "do not match")
+
+        # Complete reset with the same OTP
+        ok_resp = self.client.post(
+            reverse("accounts:password_reset_verify"),
+            {
+                "email": self.OWNER_EMAIL,
+                "code": otp,
+                "new_password1": "brand-new-pass-88",
+                "new_password2": "brand-new-pass-88",
+            },
+        )
+        self.assertRedirects(ok_resp, reverse("accounts:password_reset_complete"))
+
+        with self.in_school():
+            self.assertTrue(
+                AuditLog.objects.filter(
+                    institution=self.institution,
+                    action="user.password_reset",
+                ).exists()
+            )
+
+        # Old password rejected, new password succeeds
+        bad_login = self.client.post(
+            reverse("accounts:login"),
+            {"username": self.OWNER_EMAIL, "password": "correct-horse-9"},
+        )
+        self.assertEqual(bad_login.status_code, 200)
+        good_login = self.client.post(
+            reverse("accounts:login"),
+            {"username": self.OWNER_EMAIL, "password": "brand-new-pass-88"},
+        )
+        self.assertEqual(good_login.status_code, 302)
 
     def test_authenticated_password_change_writes_audit_log_and_updates_password(self):
         self.sign_in_owner()

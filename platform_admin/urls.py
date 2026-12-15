@@ -21,6 +21,16 @@ urlpatterns = [
         name="password_reset",
     ),
     path(
+        "password-reset/verify/",
+        views.PlatformPasswordResetVerifyView.as_view(),
+        name="password_reset_verify",
+    ),
+    path(
+        "password-reset/verify/resend/",
+        views.PlatformPasswordResetResendView.as_view(),
+        name="password_reset_resend",
+    ),
+    path(
         "password-reset/sent/",
         views.PlatformPasswordResetDoneView.as_view(),
         name="password_reset_done",

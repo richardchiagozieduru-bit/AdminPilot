@@ -199,6 +199,90 @@ class InstitutionPasswordChangeForm(AccessibleFormMixin, PasswordChangeForm):
     """Accessible password change form for logged-in school staff."""
 
 
+class RegistrationVerifyCodeForm(AccessibleFormMixin, forms.Form):
+    """6-digit email verification code step during school registration."""
+
+    code = forms.CharField(
+        label="6-digit verification code",
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "autofocus": True,
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "placeholder": "123456",
+            }
+        ),
+    )
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip()
+        if not (len(code) == 6 and code.isdigit()):
+            raise forms.ValidationError("Enter the 6-digit numeric verification code.")
+        return code
+
+
+class InstitutionPasswordResetCodeRequestForm(AccessibleFormMixin, forms.Form):
+    """Request a 6-digit password reset verification code."""
+
+    email = forms.EmailField(
+        label="Email address",
+        widget=forms.EmailInput(attrs={"autofocus": True, "autocomplete": "email"}),
+    )
+
+
+class InstitutionPasswordResetVerifyForm(AccessibleFormMixin, forms.Form):
+    """Verify a 6-digit OTP and set a new password."""
+
+    email = forms.EmailField(
+        label="Email address",
+        widget=forms.EmailInput(attrs={"autocomplete": "email"}),
+    )
+    code = forms.CharField(
+        label="6-digit verification code",
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "autofocus": True,
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "placeholder": "123456",
+            }
+        ),
+    )
+    new_password1 = forms.CharField(
+        label="New password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+    new_password2 = forms.CharField(
+        label="Confirm new password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip()
+        if not (len(code) == 6 and code.isdigit()):
+            raise forms.ValidationError("Enter the 6-digit numeric verification code.")
+        return code
+
+    def clean(self):
+        cleaned = super().clean()
+        p1 = cleaned.get("new_password1")
+        p2 = cleaned.get("new_password2")
+        if p1 and p2 and p1 != p2:
+            self.add_error("new_password2", "The two passwords do not match.")
+        elif p1:
+            try:
+                password_validation.validate_password(p1)
+            except forms.ValidationError as error:
+                self.add_error("new_password1", error)
+        return cleaned
+
+
 class UserAcceptInviteForm(AccessibleFormMixin, forms.Form):
     """Password creation form for invited staff accepting setup link."""
 
@@ -343,3 +427,87 @@ class InstitutionPasswordResetForm(AccessibleFormMixin, PasswordResetForm):
 
 class InstitutionPasswordChangeForm(AccessibleFormMixin, PasswordChangeForm):
     """Accessible password change form for logged-in school staff."""
+
+
+class RegistrationVerifyCodeForm(AccessibleFormMixin, forms.Form):
+    """6-digit email verification code step during school registration."""
+
+    code = forms.CharField(
+        label="6-digit verification code",
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "autofocus": True,
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "placeholder": "123456",
+            }
+        ),
+    )
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip()
+        if not (len(code) == 6 and code.isdigit()):
+            raise forms.ValidationError("Enter the 6-digit numeric verification code.")
+        return code
+
+
+class InstitutionPasswordResetCodeRequestForm(AccessibleFormMixin, forms.Form):
+    """Request a 6-digit password reset verification code."""
+
+    email = forms.EmailField(
+        label="Email address",
+        widget=forms.EmailInput(attrs={"autofocus": True, "autocomplete": "email"}),
+    )
+
+
+class InstitutionPasswordResetVerifyForm(AccessibleFormMixin, forms.Form):
+    """Verify a 6-digit OTP and set a new password."""
+
+    email = forms.EmailField(
+        label="Email address",
+        widget=forms.EmailInput(attrs={"autocomplete": "email"}),
+    )
+    code = forms.CharField(
+        label="6-digit verification code",
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(
+            attrs={
+                "autofocus": True,
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "placeholder": "123456",
+            }
+        ),
+    )
+    new_password1 = forms.CharField(
+        label="New password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+    new_password2 = forms.CharField(
+        label="Confirm new password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip()
+        if not (len(code) == 6 and code.isdigit()):
+            raise forms.ValidationError("Enter the 6-digit numeric verification code.")
+        return code
+
+    def clean(self):
+        cleaned = super().clean()
+        p1 = cleaned.get("new_password1")
+        p2 = cleaned.get("new_password2")
+        if p1 and p2 and p1 != p2:
+            self.add_error("new_password2", "The two passwords do not match.")
+        elif p1:
+            try:
+                password_validation.validate_password(p1)
+            except forms.ValidationError as error:
+                self.add_error("new_password1", error)
+        return cleaned
