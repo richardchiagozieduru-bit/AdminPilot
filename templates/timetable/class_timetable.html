@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+
+{% block title %}{{ klass.name }} Timetable · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{{ klass.name }} — Class Timetable</h1>
+      <p class="page-header__sub">
+        Form Teacher: {{ klass.form_teacher_name }}
+        {% if selected_session %} · {{ selected_session.name }}{% endif %}
+        {% if selected_term %} · {{ selected_term.name }}{% endif %}
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      <a class="btn btn--secondary" href="{% url 'attendance:class_register' klass.pk %}">Attendance Register</a>
+      <a class="btn btn--secondary" href="{% url 'timetable:master' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Master Timetable</a>
+      <button type="button" class="btn btn--secondary" onclick="window.print()">Print</button>
+    </div>
+  </div>
+
+  {% if sessions %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_ctt_session">Session</label>
+          <select id="id_ctt_session" name="session" onchange="this.form.submit()">
+            {% for s in sessions %}
+              <option value="{{ s.pk }}" {% if selected_session and s.pk == selected_session.pk %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_ctt_term">Term</label>
+          <select id="id_ctt_term" name="term" onchange="this.form.submit()">
+            {% for t in terms %}
+              <option value="{{ t.pk }}" {% if selected_term and t.pk == selected_term.pk %}selected{% endif %}>{{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </form>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    {% if not periods %}
+      <p class="field__help">No bell schedule or timetable entries exist for this term yet.</p>
+      {% if can_manage %}
+        <a class="btn btn--primary" href="{% url 'timetable:periods' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Set Up Periods</a>
+      {% endif %}
+    {% else %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              {% for p in periods %}
+                <th scope="col" style="text-align:center;{% if p.is_break %} background: rgba(245, 158, 11, 0.14);{% endif %}">
+                  {{ p.label }}
+                  {% if p.time_range %}<div class="field__help">{{ p.time_range }}</div>{% endif %}
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in grid_rows %}
+              <tr>
+                <th scope="row" style="font-weight:700; white-space:nowrap;">{{ row.day_label }}</th>
+                {% for cell in row.cells %}
+                  <td style="text-align:center; vertical-align:middle; min-width:120px;{% if cell.period.is_break %} background: rgba(245, 158, 11, 0.12);{% endif %}">
+                    {% if cell.period.is_break %}
+                      <span class="badge badge--warning">Break</span>
+                    {% else %}
+                      {% if cell.entry %}
+                        {% if cell.entry.entry_type == 'lesson' %}
+                          <strong>{{ cell.entry.display_title }}</strong>
+                          {% if cell.entry.display_teacher %}
+                            <div class="field__help">{{ cell.entry.display_teacher }}</div>
+                          {% endif %}
+                          {% if cell.entry.room_name %}
+                            <div class="field__help">{{ cell.entry.room_name }}</div>
+                          {% endif %}
+                        {% elif cell.entry.entry_type == 'activity' %}
+                          <span class="badge badge--muted">{{ cell.entry.display_title }}</span>
+                        {% else %}
+                          <span class="field__help">Free</span>
+                        {% endif %}
+                      {% else %}
+                        <span class="field__help">—</span>
+                      {% endif %}
+                      {% if can_manage %}
+                        <div style="margin-top: var(--space-1);">
+                          <button type="button"
+                                  class="btn btn--link"
+                                  style="font-size: var(--text-xs); padding:0;"
+                                  data-day="{{ cell.day }}"
+                                  data-day-label="{{ cell.day_label }}"
+                                  data-period="{{ cell.period.pk }}"
+                                  data-period-label="{{ cell.period.label }}"
+                                  data-entry-type="{% if cell.entry %}{{ cell.entry.entry_type }}{% else %}lesson{% endif %}"
+                                  data-subject="{% if cell.entry and cell.entry.subject_id %}{{ cell.entry.subject_id }}{% endif %}"
+                                  data-label="{% if cell.entry %}{{ cell.entry.custom_label }}{% endif %}"
+                                  data-teacher="{% if cell.entry and cell.entry.teacher_id %}{{ cell.entry.teacher_id }}{% endif %}"
+                                  data-teacher-name="{% if cell.entry %}{{ cell.entry.teacher_name }}{% endif %}"
+                                  data-room="{% if cell.entry %}{{ cell.entry.room_name }}{% endif %}"
+                                  data-notes="{% if cell.entry %}{{ cell.entry.notes }}{% endif %}"
+                                  onclick="openSlotEditor(this)">
+                            Edit
+                          </button>
+                        </div>
+                      {% endif %}
+                    {% endif %}
+                  </td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </div>
+
+  {% if can_manage and selected_term and periods %}
+    <div id="slot-modal" role="dialog" aria-modal="true" aria-labelledby="slot-modal-title"
+         style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:999; align-items:center; justify-content:center; padding:1rem;">
+      <div class="card" style="width:100%; max-width:480px; max-height:90vh; overflow-y:auto;">
+        <h2 id="slot-modal-title" class="card__title">Edit Slot</h2>
+        <form method="post" action="{% url 'timetable:slot_update' klass.pk %}" class="form">
+          {% csrf_token %}
+          <input type="hidden" name="term_id" value="{{ selected_term.pk }}">
+          <input type="hidden" name="day_of_week" id="modal-day">
+          <input type="hidden" name="period_slot_id" id="modal-period">
+
+          <div class="field">
+            <label class="field__label" for="modal-entry-type">Slot type</label>
+            <select id="modal-entry-type" name="entry_type" onchange="toggleSlotFields()">
+              <option value="lesson">Lesson</option>
+              <option value="activity">Activity / Event</option>
+              <option value="free">Free Period</option>
+            </select>
+          </div>
+
+          <div id="slot-lesson-fields">
+            <div class="field">
+              <label class="field__label" for="modal-subject">Subject</label>
+              <select id="modal-subject" name="subject">
+                <option value="">— Select subject —</option>
+                {% for s in all_subjects %}
+                  <option value="{{ s.pk }}">{{ s.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="modal-new-subject">Or add new subject</label>
+              <input type="text" id="modal-new-subject" name="new_subject_name" maxlength="100" placeholder="e.g. Civic Education">
+            </div>
+            <div class="field">
+              <label class="field__label" for="modal-teacher">Teacher (staff account)</label>
+              <select id="modal-teacher" name="teacher">
+                <option value="">— Optional —</option>
+                {% for u in all_teachers %}
+                  <option value="{{ u.pk }}">{{ u.full_name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="modal-teacher-name">Or teacher name (text)</label>
+              <input type="text" id="modal-teacher-name" name="teacher_name" maxlength="120" placeholder="For part-time teachers without login">
+            </div>
+          </div>
+
+          <div id="slot-activity-fields" style="display:none;">
+            <div class="field">
+              <label class="field__label" for="modal-custom-label">Activity label</label>
+              <input type="text" id="modal-custom-label" name="custom_label" maxlength="120" placeholder="e.g. Sports, Assembly, Fellowship">
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="modal-room">Room (optional)</label>
+            <input type="text" id="modal-room" name="room_name" maxlength="80">
+          </div>
+          <div class="field">
+            <label class="field__label" for="modal-notes">Notes (optional)</label>
+            <input type="text" id="modal-notes" name="notes" maxlength="255">
+          </div>
+
+          <div class="form-actions" style="display:flex; gap:var(--space-2); justify-content:space-between;">
+            <div style="display:flex; gap:var(--space-2);">
+              <button type="submit" name="action" value="save" class="btn btn--primary">Save slot</button>
+              <button type="submit" name="action" value="clear" class="btn btn--secondary">Clear</button>
+            </div>
+            <button type="button" class="btn btn--secondary" onclick="closeSlotEditor()">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      function toggleSlotFields() {
+        var val = document.getElementById("modal-entry-type").value;
+        document.getElementById("slot-lesson-fields").style.display = (val === "lesson") ? "block" : "none";
+        document.getElementById("slot-activity-fields").style.display = (val === "activity") ? "block" : "none";
+      }
+      function openSlotEditor(btn) {
+        document.getElementById("slot-modal-title").textContent =
+          btn.getAttribute("data-day-label") + " · " + btn.getAttribute("data-period-label");
+        document.getElementById("modal-day").value = btn.getAttribute("data-day");
+        document.getElementById("modal-period").value = btn.getAttribute("data-period");
+        document.getElementById("modal-entry-type").value = btn.getAttribute("data-entry-type") || "lesson";
+        document.getElementById("modal-subject").value = btn.getAttribute("data-subject") || "";
+        document.getElementById("modal-new-subject").value = "";
+        document.getElementById("modal-custom-label").value = btn.getAttribute("data-label") || "";
+        document.getElementById("modal-teacher").value = btn.getAttribute("data-teacher") || "";
+        document.getElementById("modal-teacher-name").value = btn.getAttribute("data-teacher-name") || "";
+        document.getElementById("modal-room").value = btn.getAttribute("data-room") || "";
+        document.getElementById("modal-notes").value = btn.getAttribute("data-notes") || "";
+        toggleSlotFields();
+        document.getElementById("slot-modal").style.display = "flex";
+      }
+      function closeSlotEditor() {
+        document.getElementById("slot-modal").style.display = "none";
+      }
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") closeSlotEditor();
+      });
+    </script>
+  {% endif %}
+{% endblock %}

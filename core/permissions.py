@@ -84,6 +84,12 @@ MODULE_ACCESS = {
         manage=frozenset({OWNER, ADMINISTRATOR, STAFF}),
         url_name="attendance:dashboard",
     ),
+    "timetable": Module(
+        "Timetable",
+        view=frozenset({OWNER, ADMINISTRATOR, STAFF}),
+        manage=OWNER_ADMIN,
+        url_name="timetable:master",
+    ),
 }
 
 

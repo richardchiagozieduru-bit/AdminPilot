@@ -266,7 +266,12 @@
 </style>
 
 <!-- Breadcrumb & Header -->
-<a class="reg-header__back" href="{% url 'attendance:dashboard' %}">← Back to Attendance</a>
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+  <a class="reg-header__back" href="{% url 'attendance:dashboard' %}">← Back to Attendance</a>
+  {% if request.user.role != 'Bursar' %}
+    <a class="btn btn--secondary" style="font-size:0.8rem; padding:0.35rem 0.75rem;" href="{% url 'timetable:class_timetable' klass.pk %}">Class Timetable</a>
+  {% endif %}
+</div>
 
 <div class="reg-header">
   <div>

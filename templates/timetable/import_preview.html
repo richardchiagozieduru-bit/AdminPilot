@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+
+{% block title %}Preview Timetable Import · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Preview Timetable Import</h1>
+      <p class="page-header__sub">
+        {{ batch.original_filename }} · {{ batch.session.name }} · {{ batch.term.name }} · Status: {{ batch.get_status_display }}
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2);">
+      <a class="btn btn--secondary" href="{% url 'timetable:import_upload' %}">← Upload another</a>
+    </div>
+  </div>
+
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:var(--space-4); margin-bottom:var(--space-4);">
+    <div>
+      <span class="field__help">Matched Classes</span>
+      <div style="font-size:var(--text-2xl); font-weight:800;">{{ matched_sheets|length }}</div>
+    </div>
+    <div>
+      <span class="field__help">Detected Periods</span>
+      <div style="font-size:var(--text-2xl); font-weight:800;">{{ periods|length }}</div>
+    </div>
+    <div>
+      <span class="field__help">Timetable Slots</span>
+      <div style="font-size:var(--text-2xl); font-weight:800;">{{ entry_count }}</div>
+    </div>
+    <div>
+      <span class="field__help">Conflicts</span>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:{% if conflicts %}var(--color-danger, #dc2626){% else %}inherit{% endif %};">{{ conflicts|length }}</div>
+    </div>
+  </div>
+
+  {% if conflicts %}
+    <div class="card" style="margin-bottom: var(--space-4); border-color: var(--color-danger, #dc2626);">
+      <h2 class="card__title" style="color: var(--color-danger, #dc2626);">Conflict Warnings</h2>
+      <ul style="margin:0; padding-left:1.25rem;">
+        {% for c in conflicts %}
+          <li><strong>{{ c.day_label }} · {{ c.period_label }}</strong> — {{ c.type|title }} <strong>{{ c.who }}</strong>: {{ c.detail }}</li>
+        {% endfor %}
+      </ul>
+      <p class="field__help" style="margin-top: var(--space-2);">You may still publish if intentional, or cancel and fix the Excel sheet first.</p>
+    </div>
+  {% endif %}
+
+  {% if merged_sessions %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <h2 class="card__title">Merged / Shared Lessons ({{ merged_sessions|length }})</h2>
+      <ul style="margin:0; padding-left:1.25rem;">
+        {% for m in merged_sessions %}
+          <li>{{ m.day_label }} · {{ m.period_label }} — {{ m.subject }} ({{ m.teacher }}): {{ m.classes|join:", " }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <h2 class="card__title">Matched Class Sheets</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Worksheet</th>
+            <th scope="col">Matched Class</th>
+            <th scope="col">Slots Parsed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in matched_sheets %}
+            <tr>
+              <td>{{ s.sheet_name }}</td>
+              <td><strong>{{ s.class_name }}</strong></td>
+              <td>{{ s.entry_count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if skipped_sheets %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <h2 class="card__title">Skipped Worksheets</h2>
+      <ul style="margin:0; padding-left:1.25rem;">
+        {% for s in skipped_sheets %}
+          <li><strong>{{ s.sheet_name }}</strong> — {{ s.reason }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <h2 class="card__title">Subjects &amp; Teachers Summary</h2>
+    <p><strong>New subjects to create:</strong>
+      {% if new_subjects %}{{ new_subjects|join:", " }}{% else %}None (all match existing subjects){% endif %}
+    </p>
+    <p><strong>Matched staff account slots:</strong> {{ matched_teacher_count }}</p>
+    {% if unmatched_teacher_names %}
+      <p class="field__help">
+        <strong>Unmatched teacher names (saved as text):</strong> {{ unmatched_teacher_names|join:", " }}
+      </p>
+    {% endif %}
+  </div>
+
+  {% if batch.status == 'staged' %}
+    <div class="card" style="display:flex; gap:var(--space-3); align-items:center; flex-wrap:wrap;">
+      <form method="post" action="{% url 'timetable:import_commit' batch.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn--primary">Confirm &amp; Publish Timetable</button>
+      </form>
+      <form method="post" action="{% url 'timetable:import_cancel' batch.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn--secondary">Cancel</button>
+      </form>
+      <span class="field__help">Mode: {{ batch.get_replace_mode_display }}</span>
+    </div>
+  {% endif %}
+{% endblock %}

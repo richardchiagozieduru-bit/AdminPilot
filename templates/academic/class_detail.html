@@ -22,6 +22,9 @@ Class Detail Hub — Enrolled students roster, fee structures, and class status 
     </div>
     <div class="quick-actions" style="display:flex; gap:var(--space-2); align-items:center;">
       <a class="btn btn--secondary" href="{% url 'attendance:class_register' klass.pk %}">📋 Attendance Register</a>
+      {% if request.user.role != 'Bursar' %}
+        <a class="btn btn--secondary" href="{% url 'timetable:class_timetable' klass.pk %}">Class Timetable</a>
+      {% endif %}
       {% if can_manage %}
         <a class="btn btn--secondary" href="{% url 'academic:class_edit' klass.pk %}">Edit Class</a>
         {% if klass.status == 'active' %}

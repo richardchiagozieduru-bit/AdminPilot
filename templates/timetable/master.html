@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+
+{% block title %}Master Timetable · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Master Timetable</h1>
+      <p class="page-header__sub">
+        {% if selected_session and selected_term %}
+          {{ selected_session.name }} · {{ selected_term.name }}
+        {% else %}
+          Configure an academic session and term to begin.
+        {% endif %}
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      {% if can_manage %}
+        <a class="btn btn--secondary" href="{% url 'timetable:periods' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Bell Schedule &amp; Subjects</a>
+        <a class="btn btn--secondary" href="{% url 'timetable:import_template' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Download Template</a>
+        <a class="btn btn--primary" href="{% url 'timetable:import_upload' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Import Excel</a>
+      {% endif %}
+      {% if selected_term and periods %}
+        <a class="btn btn--secondary" href="{% url 'timetable:export' %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}">Export Excel</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if managed_classes %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <p class="card__title">
+        {% if is_staff_user %}Your Managed Class Timetable{% else %}Class Timetables{% endif %}
+      </p>
+      <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+        {% for klass in managed_classes %}
+          <a class="btn btn--secondary"
+             href="{% url 'timetable:class_timetable' klass.pk %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">
+            {{ klass.name }}
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  {% elif is_staff_user %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <p class="field__help">You are not currently assigned as Form Teacher for any active class, so you can view the school Master Timetable below.</p>
+    </div>
+  {% endif %}
+
+  {% if sessions %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_tt_session">Session</label>
+          <select id="id_tt_session" name="session" onchange="this.form.submit()">
+            {% for s in sessions %}
+              <option value="{{ s.pk }}" {% if selected_session and s.pk == selected_session.pk %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_tt_term">Term</label>
+          <select id="id_tt_term" name="term" onchange="this.form.submit()">
+            {% for t in terms %}
+              <option value="{{ t.pk }}" {% if selected_term and t.pk == selected_term.pk %}selected{% endif %}>{{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_tt_day">Day</label>
+          <select id="id_tt_day" name="day" onchange="this.form.submit()">
+            <option value="">All days</option>
+            {% for val, label in day_choices %}
+              <option value="{{ val }}" {% if selected_day == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </form>
+    </div>
+  {% endif %}
+
+  {% if conflicts %}
+    <div class="card" style="margin-bottom: var(--space-4); border-color: var(--color-danger, #dc2626);">
+      <p class="card__title" style="color: var(--color-danger, #dc2626);">
+        {{ conflicts|length }} Conflict Warning{{ conflicts|length|pluralize }}
+      </p>
+      <ul style="margin:0; padding-left: 1.25rem;">
+        {% for c in conflicts %}
+          <li>
+            <strong>{{ c.day_label }} · {{ c.period_label }}</strong> —
+            {{ c.type|title }} <strong>{{ c.who }}</strong>: {{ c.detail }}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    {% if not periods %}
+      <div style="text-align:center; padding: var(--space-6) var(--space-4);">
+        <h2 style="margin-bottom: var(--space-2);">No timetable published for this term yet</h2>
+        <p class="field__help" style="margin-bottom: var(--space-4);">
+          {% if can_manage %}
+            Download the editable Excel template (one tab per class), fill in your school's schedule, and upload it — or set up your bell schedule manually.
+          {% else %}
+            Check back once your school administrator publishes the timetable for this term.
+          {% endif %}
+        </p>
+        {% if can_manage %}
+          <div class="quick-actions" style="justify-content:center; display:flex; gap:var(--space-2); flex-wrap:wrap;">
+            <a class="btn btn--primary" href="{% url 'timetable:import_upload' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Import Excel Timetable</a>
+            <a class="btn btn--secondary" href="{% url 'timetable:import_template' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Download Template</a>
+            <a class="btn btn--secondary" href="{% url 'timetable:periods' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">Set Up Periods Manually</a>
+          </div>
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              <th scope="col">Period</th>
+              {% for klass in classes %}
+                <th scope="col">
+                  {% if not is_staff_user or klass in managed_classes %}
+                    <a href="{% url 'timetable:class_timetable' klass.pk %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}" style="color:inherit; text-decoration:underline;">{{ klass.name }}</a>
+                  {% else %}
+                    {{ klass.name }}
+                  {% endif %}
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for d_block in day_rows %}
+              {% for p_row in d_block.period_rows %}
+                <tr{% if p_row.period.is_break %} style="background: rgba(245, 158, 11, 0.12);"{% endif %}>
+                  {% if forloop.first %}
+                    <th scope="row" rowspan="{{ d_block.period_rows|length }}" style="vertical-align: middle; font-weight: 700;">
+                      {{ d_block.day_label }}
+                    </th>
+                  {% endif %}
+                  <td style="white-space: nowrap;">
+                    <strong>{{ p_row.period.label }}</strong>
+                    {% if p_row.period.time_range %}
+                      <div class="field__help">{{ p_row.period.time_range }}</div>
+                    {% endif %}
+                  </td>
+                  {% for cell in p_row.cells %}
+                    <td style="text-align:center; vertical-align:middle;">
+                      {% if p_row.period.is_break %}
+                        <span class="badge badge--warning">Break</span>
+                      {% elif cell.entry %}
+                        {% if cell.entry.entry_type == 'lesson' %}
+                          <strong>{{ cell.entry.display_title }}</strong>
+                          {% if cell.entry.display_teacher %}
+                            <div class="field__help">{{ cell.entry.display_teacher }}</div>
+                          {% endif %}
+                          {% if cell.entry.room_name %}
+                            <div class="field__help">{{ cell.entry.room_name }}</div>
+                          {% endif %}
+                        {% elif cell.entry.entry_type == 'activity' %}
+                          <span class="badge badge--muted">{{ cell.entry.display_title }}</span>
+                        {% else %}
+                          <span class="field__help">Free</span>
+                        {% endif %}
+                      {% else %}
+                        <span class="field__help">—</span>
+                      {% endif %}
+                    </td>
+                  {% endfor %}
+                </tr>
+              {% endfor %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

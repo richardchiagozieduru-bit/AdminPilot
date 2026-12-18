@@ -105,6 +105,7 @@ LOCAL_APPS = [
     "billing",
     "reports",
     "attendance",
+    "timetable",
 ]
 
 INSTALLED_APPS = LOCAL_APPS + DJANGO_APPS

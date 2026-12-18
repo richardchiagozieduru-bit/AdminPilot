@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+
+{% block title %}Bell Schedule &amp; Subjects · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Bell Schedule &amp; Subjects</h1>
+      <p class="page-header__sub">
+        Configure flexible periods, breaks, subjects, or copy a previous term's timetable.
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2);">
+      <a class="btn btn--secondary" href="{% url 'timetable:master' %}{% if selected_term %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}{% endif %}">← Master Timetable</a>
+    </div>
+  </div>
+
+  {% if sessions %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_ps_session">Session</label>
+          <select id="id_ps_session" name="session" onchange="this.form.submit()">
+            {% for s in sessions %}
+              <option value="{{ s.pk }}" {% if selected_session and s.pk == selected_session.pk %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_ps_term">Term</label>
+          <select id="id_ps_term" name="term" onchange="this.form.submit()">
+            {% for t in terms %}
+              <option value="{{ t.pk }}" {% if selected_term and t.pk == selected_term.pk %}selected{% endif %}>{{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </form>
+    </div>
+  {% endif %}
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-2); margin-bottom: var(--space-3);">
+      <h2 class="card__title" style="margin:0;">Period Slots ({{ selected_term.name|default:"No term" }})</h2>
+      {% if selected_term and not periods %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="session" value="{{ selected_session.pk }}">
+          <input type="hidden" name="term" value="{{ selected_term.pk }}">
+          <button type="submit" name="action" value="seed_defaults" class="btn btn--secondary">Load Default P1–P8 + Break</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <div class="table-wrap" style="margin-bottom: var(--space-4);">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Order</th>
+            <th scope="col">Label</th>
+            <th scope="col">Start</th>
+            <th scope="col">End</th>
+            <th scope="col">Type</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in periods %}
+            <tr>
+              <td>{{ p.order }}</td>
+              <td><strong>{{ p.label }}</strong></td>
+              <td>{{ p.start_time|default:"—" }}</td>
+              <td>{{ p.end_time|default:"—" }}</td>
+              <td>
+                {% if p.is_break %}
+                  <span class="badge badge--warning">Break</span>
+                {% else %}
+                  <span class="badge badge--muted">Teaching</span>
+                {% endif %}
+              </td>
+              <td>
+                <form method="post" style="display:inline;" onsubmit="return confirm('Remove {{ p.label }}? Any timetable entries in this slot will also be removed.');">
+                  {% csrf_token %}
+                  <input type="hidden" name="session" value="{{ selected_session.pk }}">
+                  <input type="hidden" name="term" value="{{ selected_term.pk }}">
+                  <input type="hidden" name="period_id" value="{{ p.pk }}">
+                  <button type="submit" name="action" value="delete_period" class="btn btn--secondary" style="font-size:var(--text-xs);">Remove</button>
+                </form>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6" class="table__empty">No periods configured yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if selected_term %}
+      <h3 class="card__title">Add or Update Period</h3>
+      <form method="post" class="form" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+        {% csrf_token %}
+        <input type="hidden" name="session" value="{{ selected_session.pk }}">
+        <input type="hidden" name="term" value="{{ selected_term.pk }}">
+        {% for field in period_form %}
+          <div class="field" style="margin:0;">
+            <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          </div>
+        {% endfor %}
+        <button type="submit" name="action" value="add_period" class="btn btn--primary">Save period</button>
+      </form>
+    {% endif %}
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <h2 class="card__title">Subjects</h2>
+    <div style="display:flex; gap:var(--space-2); flex-wrap:wrap; margin-bottom: var(--space-3);">
+      {% for s in subjects %}
+        <span class="badge badge--muted">{{ s.name }}{% if s.code %} ({{ s.code }}){% endif %}</span>
+      {% empty %}
+        <span class="field__help">No subjects yet — add them here or import a timetable Excel file.</span>
+      {% endfor %}
+    </div>
+    <form method="post" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      {% csrf_token %}
+      <input type="hidden" name="session" value="{{ selected_session.pk|default:'' }}">
+      <input type="hidden" name="term" value="{{ selected_term.pk|default:'' }}">
+      {% for field in subject_form %}
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+        </div>
+      {% endfor %}
+      <button type="submit" name="action" value="add_subject" class="btn btn--primary">Add subject</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="card__title">Copy Timetable to Another Term</h2>
+    <form method="post" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      {% csrf_token %}
+      <input type="hidden" name="session" value="{{ selected_session.pk|default:'' }}">
+      <input type="hidden" name="term" value="{{ selected_term.pk|default:'' }}">
+      {% for field in copy_form %}
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+        </div>
+      {% endfor %}
+      <button type="submit" name="action" value="copy_term" class="btn btn--secondary">Copy timetable</button>
+    </form>
+  </div>
+{% endblock %}
