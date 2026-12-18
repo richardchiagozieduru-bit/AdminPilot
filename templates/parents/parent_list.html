@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}Parents Directory · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Parents Directory</h1>
+      <p class="page-header__sub">
+        {{ total_parents }} unique parent{{ total_parents|pluralize }} · {{ multi_child_count }} with multiple children · {{ total_linked_students }} linked students
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      <a class="btn btn--secondary" href="{% url 'parents:export_csv' %}?{{ query_string }}">Export CSV</a>
+      {% if can_manage %}
+        <a class="btn btn--primary" href="{% url 'parents:create' %}">+ Add Parent</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      <div class="field" style="margin:0; min-width:220px; flex:1;">
+        <label class="field__label" for="id_p_q">Search</label>
+        <input id="id_p_q" type="text" name="q" value="{{ q }}" placeholder="Parent name, phone, email, or child name">
+      </div>
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_p_family">Family size</label>
+        <select id="id_p_family" name="family_size" onchange="this.form.submit()">
+          <option value="all" {% if family_size == 'all' %}selected{% endif %}>All families</option>
+          <option value="multi" {% if family_size == 'multi' %}selected{% endif %}>Multiple children (2+)</option>
+          <option value="single" {% if family_size == 'single' %}selected{% endif %}>Single child (1)</option>
+        </select>
+      </div>
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_p_klass">Class</label>
+        <select id="id_p_klass" name="klass" onchange="this.form.submit()">
+          <option value="">All classes</option>
+          {% for c in active_classes %}
+            <option value="{{ c.pk }}" {% if selected_klass_id == c.pk %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn--secondary">Filter</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Parent / Guardian</th>
+            <th scope="col">Contact</th>
+            <th scope="col">Children</th>
+            <th scope="col">Linked Students &amp; Classes</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            {% with p=row.parent %}
+              <tr>
+                <td>
+                  <a href="{% url 'parents:detail' p.pk %}"><strong>{{ p.full_name }}</strong></a>
+                  {% if p.address %}<div class="field__help">{{ p.address|truncatechars:60 }}</div>{% endif %}
+                </td>
+                <td>
+                  <div>{{ p.phone|default:"—" }}</div>
+                  {% if p.email %}<div class="field__help">{{ p.email }}</div>{% endif %}
+                </td>
+                <td>
+                  {% if row.children_count >= 2 %}
+                    <span class="badge badge--success">{{ row.children_count }} children</span>
+                  {% else %}
+                    <span class="badge badge--muted">{{ row.children_count }}</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% for item in row.children %}
+                    <div>
+                      <a href="{% url 'students:detail' item.student.pk %}">{{ item.student.full_name }}</a>
+                      {% if item.klass %}<span class="field__help">({{ item.klass.name }})</span>{% endif %}
+                    </div>
+                  {% empty %}
+                    <span class="field__help">No linked students</span>
+                  {% endfor %}
+                </td>
+                <td style="white-space:nowrap;">
+                  <a class="btn btn--secondary" style="font-size:var(--text-xs);" href="{% url 'parents:detail' p.pk %}">View</a>
+                  {% if can_manage %}
+                    <a class="btn btn--secondary" style="font-size:var(--text-xs);" href="{% url 'parents:edit' p.pk %}">Edit</a>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endwith %}
+          {% empty %}
+            <tr><td colspan="5" class="table__empty">No parents match this filter.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

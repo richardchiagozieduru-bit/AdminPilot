@@ -25,6 +25,9 @@ they show is created in Phases 5 and 6. Enrollment History is real now.
       <p class="page-header__sub">
         {{ student.admission_number }}
         {% if current %} · {{ current.klass.name }}{% endif %}
+        {% if student.parent and request.user.role != 'Staff' %}
+          · Parent: <a href="{% url 'parents:detail' student.parent.pk %}">{{ student.parent.full_name }}</a>
+        {% endif %}
         ·
         {% if student.status == 'active' %}
           <span class="badge badge--success">Active</span>

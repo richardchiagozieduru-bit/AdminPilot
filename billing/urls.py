@@ -8,7 +8,7 @@ docs/03_Views_and_Endpoints.md verbatim: /fee-structures/, /payments/,
 
 from django.urls import path
 
-from . import views
+from . import family_views, views
 
 app_name = "billing"
 
@@ -147,6 +147,37 @@ urlpatterns = [
         "students/<int:pk>/credit/apply/",
         views.StudentCreditApplyView.as_view(),
         name="student_credit_apply",
+    ),
+    # Family Payments (Lump-sum sibling splits)
+    path(
+        "family-payments/",
+        family_views.FamilyPaymentListView.as_view(),
+        name="family_payment_list",
+    ),
+    path(
+        "family-payments/add/",
+        family_views.FamilyPaymentCreateView.as_view(),
+        name="family_payment_create",
+    ),
+    path(
+        "parents/<int:parent_id>/family-payment/",
+        family_views.FamilyPaymentCreateView.as_view(),
+        name="parent_family_payment_create",
+    ),
+    path(
+        "family-payments/<int:pk>/",
+        family_views.FamilyPaymentDetailView.as_view(),
+        name="family_payment_detail",
+    ),
+    path(
+        "family-payments/<int:pk>/receipt/",
+        family_views.FamilyPaymentReceiptView.as_view(),
+        name="family_payment_receipt",
+    ),
+    path(
+        "family-payments/<int:pk>/reverse/",
+        family_views.FamilyPaymentReverseView.as_view(),
+        name="family_payment_reverse",
     ),
     # Receipts
     path(

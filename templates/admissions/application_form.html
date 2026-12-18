@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ application.application_number }}{% else %}New Application{% endif %} · Admissions · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{% if is_edit %}Edit Application · {{ application.application_number }}{% else %}New Admission Application{% endif %}</h1>
+      <p class="page-header__sub">Record prospective student and guardian details for admissions review.</p>
+    </div>
+    <div class="quick-actions">
+      <a class="btn btn--secondary" href="{% if is_edit %}{% url 'admissions:detail' application.pk %}{% else %}{% url 'admissions:dashboard' %}{% endif %}">← Back</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <form method="post" class="form form--wide">
+      {% csrf_token %}
+      {% include "includes/form_errors.html" %}
+
+      <h2 class="card__title">Applicant Information</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:var(--space-3); margin-bottom:var(--space-4);">
+        {% for field in form %}
+          {% if field.name in 'first_name middle_name last_name gender date_of_birth previous_school previous_class' %}
+            <div class="field" style="margin:0;">
+              <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% if field.errors %}<p class="field__error">{{ field.errors.0 }}</p>{% endif %}
+            </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+
+      <h2 class="card__title">Parent / Guardian Information</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:var(--space-3); margin-bottom:var(--space-4);">
+        {% for field in form %}
+          {% if field.name in 'guardian_name guardian_phone guardian_email father_name mother_name address' %}
+            <div class="field" style="margin:0; {% if field.name == 'address' %}grid-column:1 / -1;{% endif %}">
+              <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% if field.errors %}<p class="field__error">{{ field.errors.0 }}</p>{% endif %}
+            </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+
+      <h2 class="card__title">Target Placement &amp; Notes</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:var(--space-3);">
+        {% for field in form %}
+          {% if field.name in 'target_class session application_date documents_checklist notes' %}
+            <div class="field" style="margin:0; {% if field.name == 'notes' or field.name == 'documents_checklist' %}grid-column:1 / -1;{% endif %}">
+              <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% if field.help_text %}<p class="field__help">{{ field.help_text }}</p>{% endif %}
+              {% if field.errors %}<p class="field__error">{{ field.errors.0 }}</p>{% endif %}
+            </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+
+      <div class="form-actions" style="margin-top:var(--space-4);">
+        <button type="submit" class="btn btn--primary">{% if is_edit %}Save Changes{% else %}Create Application{% endif %}</button>
+        <a class="btn btn--link" href="{% if is_edit %}{% url 'admissions:detail' application.pk %}{% else %}{% url 'admissions:dashboard' %}{% endif %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

@@ -15,7 +15,11 @@ Payment detail (docs/03_Views_and_Endpoints.md: /payments/<id>/).
       </p>
     </div>
     <div class="quick-actions">
-      {% if can_manage and payment.status == 'active' %}
+      {% if payment.family_payment_id %}
+        <a class="btn btn--secondary" href="{% url 'billing:family_payment_detail' payment.family_payment_id %}">
+          {% if can_manage and payment.status == 'active' %}View / Reverse Family Payment{% else %}View Family Payment{% endif %}
+        </a>
+      {% elif can_manage and payment.status == 'active' %}
         <a class="btn btn--secondary" href="{% url 'billing:payment_reverse' payment.pk %}">Reverse payment</a>
       {% endif %}
       {% if payment.receipt %}
@@ -122,6 +126,17 @@ Payment detail (docs/03_Views_and_Endpoints.md: /payments/<id>/).
               {% endif %}
             </td>
           </tr>
+          {% if payment.family_payment_id %}
+            <tr>
+              <th scope="row">Family Payment</th>
+              <td>
+                <a href="{% url 'billing:family_payment_detail' payment.family_payment_id %}" style="font-family:var(--font-mono); font-weight:700;">
+                  {{ payment.family_payment.receipt_number }}
+                </a>
+                <span class="field__help" style="margin-left:6px;">Reversals must be done at the family payment level.</span>
+              </td>
+            </tr>
+          {% endif %}
           <tr>
             <th scope="row">Recorded by</th>
             <td>{{ payment.recorded_by.full_name|default:"—" }}</td>

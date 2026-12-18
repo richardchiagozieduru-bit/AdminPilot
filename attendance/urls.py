@@ -6,12 +6,15 @@ All paths are nested under /attendance/ by the project-level include.
 
 from django.urls import path
 
+from staff.views import StaffAttendanceAliasView
+
 from . import views
 
 app_name = "attendance"
 
 urlpatterns = [
     path("", views.AttendanceDashboardView.as_view(), name="dashboard"),
+    path("staff/", StaffAttendanceAliasView.as_view(), name="staff_attendance_alias"),
     path(
         "class/<int:class_id>/",
         views.ClassMonthlyRegisterView.as_view(),

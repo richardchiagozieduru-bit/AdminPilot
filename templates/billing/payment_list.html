@@ -27,6 +27,7 @@ Payment list (docs/03_Views_and_Endpoints.md: /payments/?date_from=&date_to=&met
         </svg>
         Export CSV
       </a>
+      <a class="btn btn--secondary" href="{% url 'billing:family_payment_list' %}">Family Payments</a>
       {% if can_manage %}
         <a class="btn btn--primary" href="{% url 'billing:payment_create' %}">+ Record Payment</a>
       {% endif %}
@@ -169,6 +170,15 @@ Payment list (docs/03_Views_and_Endpoints.md: /payments/?date_from=&date_to=&met
                   <a href="{% url 'billing:receipt_detail' payment.receipt.pk %}">{{ payment.receipt.receipt_number }}</a>
                 {% else %}
                   —
+                {% endif %}
+                {% if payment.family_payment_id %}
+                  <div>
+                    <a href="{% url 'billing:family_payment_detail' payment.family_payment_id %}"
+                       class="badge"
+                       style="margin-top:2px; font-size:10px; background:#eff6ff; color:#1d4ed8; text-decoration:none;">
+                      Family: {{ payment.family_payment.receipt_number }}
+                    </a>
+                  </div>
                 {% endif %}
               </td>
               <td>

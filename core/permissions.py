@@ -60,6 +60,8 @@ class Module:
 MODULE_ACCESS = {
     "dashboard": Module("Dashboard", FULL, NOBODY, "core:dashboard"),
     "students": Module("Students", FULL, OWNER_ADMIN, "students:list"),
+    "parents": Module("Parents", FULL, OWNER_ADMIN, "parents:list"),
+    "admissions": Module("Admissions", OWNER_ADMIN, OWNER_ADMIN, "admissions:dashboard"),
     "bulk_import": Module("Bulk Import", OWNER_ADMIN, OWNER_ADMIN),
     "classes": Module("Classes", FULL, OWNER_ADMIN, "academic:class_list"),
     "fee_structures": Module("Fee Structures", FULL, FULL, "billing:fee_structure_list"),
@@ -89,6 +91,12 @@ MODULE_ACCESS = {
         view=frozenset({OWNER, ADMINISTRATOR, STAFF}),
         manage=OWNER_ADMIN,
         url_name="timetable:master",
+    ),
+    "staff": Module(
+        "Staff",
+        view=OWNER_ADMIN,
+        manage=OWNER_ADMIN,
+        url_name="staff:list",
     ),
 }
 

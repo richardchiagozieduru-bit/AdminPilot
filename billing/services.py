@@ -1360,6 +1360,7 @@ def reverse_payment(
     reason,
     actor,
     ip_address=None,
+    _allow_family_member: bool = False,
 ):
     """Reverse an active payment.
 
@@ -1373,6 +1374,12 @@ def reverse_payment(
 
     if payment.status == PaymentStatus.REVERSED:
         raise ValidationError("This payment has already been reversed.")
+
+    if payment.family_payment_id and not _allow_family_member:
+        raise ValidationError(
+            "This payment is part of a Family Payment. "
+            "Reverse the Family Payment to reverse all linked child payments together."
+        )
 
     student = payment.assignment.student
 

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block title %}Staff Attendance · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Staff Attendance</h1>
+      <p class="page-header__sub">
+        {{ selected_date|date:"l, j F Y" }}{% if selected_date == today %} · Today{% endif %}
+        · Owner &amp; Administrator only
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      <a class="btn btn--secondary" href="{% url 'staff:attendance_report' %}">Reports &amp; Export</a>
+      <a class="btn btn--secondary" href="{% url 'staff:list' %}">Staff Directory</a>
+    </div>
+  </div>
+
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:var(--space-3); margin-bottom:var(--space-4);">
+    <div><span class="field__help">Scheduled Recorded</span><div style="font-size:var(--text-xl); font-weight:800;">{{ summary.scheduled }}</div></div>
+    <div><span class="field__help">Present</span><div style="font-size:var(--text-xl); font-weight:800; color:#16a34a;">{{ summary.present }}</div></div>
+    <div><span class="field__help">Late</span><div style="font-size:var(--text-xl); font-weight:800; color:#d97706;">{{ summary.late }}</div></div>
+    <div><span class="field__help">Absent</span><div style="font-size:var(--text-xl); font-weight:800; color:#dc2626;">{{ summary.absent }}</div></div>
+    <div><span class="field__help">On Leave</span><div style="font-size:var(--text-xl); font-weight:800;">{{ summary.on_leave }}</div></div>
+    <div><span class="field__help">Rate</span><div style="font-size:var(--text-xl); font-weight:800;">{% if summary.rate is not None %}{{ summary.rate }}%{% else %}—{% endif %}</div></div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-4); display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:var(--space-3);">
+    <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_sa_date">Date</label>
+        <input id="id_sa_date" type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}" onchange="this.form.submit()">
+      </div>
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_sa_type">Staff type</label>
+        <select id="id_sa_type" name="staff_type" onchange="this.form.submit()">
+          <option value="">All staff</option>
+          {% for val, label in staff_type_choices %}
+            <option value="{{ val }}" {% if staff_type == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </form>
+
+    <form method="post" action="{% url 'staff:attendance_mark_all' %}">
+      {% csrf_token %}
+      <input type="hidden" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+      <button type="submit" class="btn btn--secondary">Mark All Present (Scheduled)</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+      <input type="hidden" name="staff_type" value="{{ staff_type }}">
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Staff Member</th>
+              <th scope="col">Working Days</th>
+              <th scope="col">Status</th>
+              <th scope="col">Remark (optional)</th>
+              <th scope="col">Last Saved</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              {% with s=row.staff %}
+                <tr{% if not row.is_scheduled %} style="opacity:0.85;"{% endif %}>
+                  <td>
+                    <input type="hidden" name="staff_ids" value="{{ s.pk }}">
+                    <a href="{% url 'staff:detail' s.pk %}"><strong>{{ s.full_name }}</strong></a>
+                    <div class="field__help">{{ s.job_title|default:s.get_staff_type_display }}{% if not row.is_scheduled %} · Not scheduled today{% endif %}</div>
+                  </td>
+                  <td>{{ s.working_days_display }}</td>
+                  <td>
+                    <label class="visually-hidden" for="status_{{ s.pk }}">Status for {{ s.full_name }}</label>
+                    <select id="status_{{ s.pk }}" name="status_{{ s.pk }}">
+                      {% for val, label in status_choices %}
+                        <option value="{{ val }}" {% if row.status == val %}selected{% endif %}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  </td>
+                  <td>
+                    <label class="visually-hidden" for="remark_{{ s.pk }}">Remark for {{ s.full_name }}</label>
+                    <input id="remark_{{ s.pk }}" type="text" name="remark_{{ s.pk }}" value="{{ row.remark }}" maxlength="255" placeholder="Optional note">
+                  </td>
+                  <td class="field__help">
+                    {% if row.marked_at %}
+                      {{ row.marked_at|date:"H:i" }}
+                      {% if row.marked_by %}<div>{{ row.marked_by.full_name }}</div>{% endif %}
+                    {% else %}
+                      Not saved yet
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endwith %}
+            {% empty %}
+              <tr><td colspan="5" class="table__empty">No active staff found.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      {% if rows %}
+        <div class="form-actions" style="margin-top: var(--space-4);">
+          <button type="submit" class="btn btn--primary">Save Staff Attendance</button>
+        </div>
+      {% endif %}
+    </form>
+  </div>
+{% endblock %}

@@ -95,12 +95,17 @@
     <div class="att-hero__title">📋 Attendance</div>
     <div class="att-hero__subtitle">{{ selected_date|date:"l, d F Y" }}{% if selected_date == today %} · Today{% endif %}</div>
   </div>
-  <form method="get" style="display:flex; align-items:center; gap:0.5rem;">
-    <label for="att_date_picker" style="font-size:0.8rem; font-weight:600; color:var(--text-secondary);">Date:</label>
-    <input type="date" id="att_date_picker" name="date" value="{{ selected_date|date:'Y-m-d' }}"
-           onchange="this.form.submit()"
-           style="padding:0.4rem 0.65rem; border:1px solid var(--border-color, #e5e7eb); border-radius:8px; font-size:0.85rem;">
-  </form>
+  <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+    {% if request.user.role == 'Owner' or request.user.role == 'Administrator' %}
+      <a href="{% url 'staff:attendance' %}" class="btn btn--secondary" style="font-size:0.85rem;">Staff Attendance</a>
+    {% endif %}
+    <form method="get" style="display:flex; align-items:center; gap:0.5rem;">
+      <label for="att_date_picker" style="font-size:0.8rem; font-weight:600; color:var(--text-secondary);">Date:</label>
+      <input type="date" id="att_date_picker" name="date" value="{{ selected_date|date:'Y-m-d' }}"
+             onchange="this.form.submit()"
+             style="padding:0.4rem 0.65rem; border:1px solid var(--border-color, #e5e7eb); border-radius:8px; font-size:0.85rem;">
+    </form>
+  </div>
 </div>
 
 {% if request.user.role != 'Staff' %}

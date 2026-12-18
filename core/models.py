@@ -117,6 +117,8 @@ class InstitutionNumberSequence(TenantScopedModel):
     class Kind(models.TextChoices):
         ADMISSION = "admission", "Admission number"
         RECEIPT = "receipt", "Receipt number"
+        FAMILY_RECEIPT = "family_receipt", "Family receipt number"
+        APPLICATION = "application", "Application number"
 
     kind = models.CharField(max_length=16, choices=Kind.choices)
     year = models.PositiveIntegerField()

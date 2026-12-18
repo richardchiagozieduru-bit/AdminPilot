@@ -17,7 +17,7 @@ from django.db import models
 
 from academic.models import Class, Session, Term
 from core.models import TenantScopedModel
-from students.models import Student
+from students.models import Parent, Student
 
 
 class MasterFeePackage(TenantScopedModel):
@@ -438,9 +438,55 @@ class PaymentStatus(models.TextChoices):
     REVERSED = "reversed", "Reversed"
 
 
+class FamilyPayment(TenantScopedModel):
+    """One lump-sum payment from a parent, split across child Payment rows."""
+
+    parent = models.ForeignKey(
+        Parent, on_delete=models.PROTECT, related_name="family_payments"
+    )
+    receipt_number = models.CharField(max_length=40)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    payment_date = models.DateField()
+    method = models.CharField(max_length=10, choices=PaymentMethod.choices)
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=10, choices=PaymentStatus.choices, default=PaymentStatus.ACTIVE
+    )
+    reversal_reason = models.TextField(blank=True)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="recorded_family_payments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "family_payments"
+        ordering = ("-payment_date", "-created_at")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("institution", "receipt_number"),
+                name="uniq_family_receipt_number",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.receipt_number} — {self.parent.full_name} (₦{self.total_amount})"
+
+
 class Payment(TenantScopedModel):
     assignment = models.ForeignKey(
         StudentFeeAssignment, on_delete=models.PROTECT, related_name="payments"
+    )
+    family_payment = models.ForeignKey(
+        FamilyPayment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="child_payments",
     )
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     credit_applied = models.DecimalField(

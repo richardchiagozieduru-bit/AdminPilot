@@ -21,9 +21,12 @@ urlpatterns = [
     path("", include("academic.urls")),
     path("", include("billing.urls")),
     path("", include("students.urls")),
+    path("parents/", include("students.parent_urls", namespace="parents")),
+    path("admissions/", include("admissions.urls", namespace="admissions")),
     path("", include("reports.urls")),
     path("attendance/", include("attendance.urls", namespace="attendance")),
     path("timetable/", include("timetable.urls", namespace="timetable")),
+    path("staff/", include("staff.urls", namespace="staff")),
     # Last: core owns "" itself (the dashboard), and a pattern that matches the
     # empty path would shadow every include placed after it.
     path("", include("core.urls")),

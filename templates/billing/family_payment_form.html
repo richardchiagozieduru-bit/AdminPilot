@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+
+{% block title %}Record Family Payment · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Record Family Payment</h1>
+      <p class="page-header__sub">
+        Accept one lump-sum payment from a parent and split it across linked children.
+        Any extra amount assigned to a child automatically becomes <strong>Advance Credit</strong>.
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      {% if selected_parent %}
+        <a class="btn btn--secondary" href="{% url 'parents:detail' selected_parent.pk %}">← Parent Profile</a>
+      {% endif %}
+      <a class="btn btn--secondary" href="{% url 'billing:family_payment_list' %}">Family Payments</a>
+    </div>
+  </div>
+
+  <!-- Step 1: Parent Selector -->
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <form method="get" action="{% url 'billing:family_payment_create' %}" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      <div class="field" style="margin:0; flex:1 1 300px;">
+        <label class="field__label" for="id_parent_picker">Parent / Family</label>
+        <select id="id_parent_picker" name="parent_id" required>
+          <option value="">— Select a parent —</option>
+          {% for p in parents_list %}
+            <option value="{{ p.pk }}" {% if selected_parent and selected_parent.pk == p.pk %}selected{% endif %}>
+              {{ p.full_name }}{% if p.phone %} · {{ p.phone }}{% endif %} ({{ p.children_count }} child{{ p.children_count|pluralize:"ren" }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn--secondary">Load Children &amp; Balances</button>
+    </form>
+  </div>
+
+  {% if selected_parent %}
+    <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:var(--space-4); margin-bottom:var(--space-4);">
+      <div>
+        <span class="field__help">Parent / Guardian</span>
+        <div style="font-weight:700;">{{ selected_parent.full_name }}</div>
+      </div>
+      <div>
+        <span class="field__help">Phone</span>
+        <div style="font-weight:700;">{{ selected_parent.phone|default:"—" }}</div>
+      </div>
+      <div>
+        <span class="field__help">Total Family Outstanding</span>
+        <div style="font-weight:800; font-size:var(--text-xl); font-family:var(--font-mono); {% if total_family_outstanding > 0 %}color:var(--color-danger, #dc2626);{% else %}color:#16a34a;{% endif %}">
+          ₦{{ total_family_outstanding|floatformat:2 }}
+        </div>
+      </div>
+    </div>
+
+    {% if payable_rows %}
+      <form method="post" id="familyPaymentForm">
+        {% csrf_token %}
+        <input type="hidden" name="parent_id" value="{{ selected_parent.pk }}">
+
+        <div class="card" style="margin-bottom: var(--space-4);">
+          <h2 class="card__title">Payment Details</h2>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:var(--space-3);">
+            <div class="field" style="margin:0;">
+              <label class="field__label" for="id_total_amount">Total Received (₦)</label>
+              <input type="number" step="0.01" min="0.01" name="total_amount" id="id_total_amount"
+                     value="{{ form_total_amount }}" placeholder="e.g. 250000.00" required
+                     style="font-family:var(--font-mono); font-weight:700;">
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field__label" for="id_payment_date">Payment Date</label>
+              <input type="date" name="payment_date" id="id_payment_date" value="{{ form_payment_date }}" required>
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field__label" for="id_method">Payment Method</label>
+              <select name="method" id="id_method" required>
+                {% for value, label in method_choices %}
+                  <option value="{{ value }}" {% if form_method == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field__label" for="id_reference">Bank / Transfer Ref (optional)</label>
+              <input type="text" name="reference" id="id_reference" value="{{ form_reference }}" placeholder="e.g. NIP/20261218/...">
+            </div>
+          </div>
+          <div class="field" style="margin-top:var(--space-3); margin-bottom:0;">
+            <label class="field__label" for="id_notes">Notes (optional)</label>
+            <textarea name="notes" id="id_notes" rows="2" placeholder="Optional note visible on the family payment record">{{ form_notes }}</textarea>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom: var(--space-4);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-2); margin-bottom:var(--space-3);">
+            <h2 class="card__title" style="margin:0;">Split Across Children</h2>
+            <div style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+              <button type="button" class="btn btn--secondary" onclick="payAllInFull()">Pay All in Full</button>
+              <button type="button" class="btn btn--secondary" onclick="autoDistribute()">Auto-Distribute Total</button>
+              <button type="button" class="btn btn--link" onclick="clearSplits()">Clear Splits</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Student</th>
+                  <th scope="col">Class &amp; Fee Package</th>
+                  <th scope="col" style="text-align:right;">Billed (₦)</th>
+                  <th scope="col" style="text-align:right;">Paid (₦)</th>
+                  <th scope="col" style="text-align:right;">Outstanding (₦)</th>
+                  <th scope="col" style="width:220px; text-align:right;">Amount to Apply (₦)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in payable_rows %}
+                  <tr>
+                    <td>
+                      <a href="{% url 'students:detail' row.student.pk %}"><strong>{{ row.student.full_name }}</strong></a>
+                      <div style="font-size:11px; color:var(--color-text-muted);">{{ row.student.admission_number }}</div>
+                      {% if row.credit_balance > 0 %}
+                        <span class="badge" style="margin-top:2px; font-size:10px; background:#e0e7ff; color:#3730a3;">
+                          Credit: ₦{{ row.credit_balance|floatformat:2 }}
+                        </span>
+                      {% endif %}
+                    </td>
+                    <td>
+                      <div><strong>{{ row.klass.name }}</strong></div>
+                      <div style="font-size:11px; color:var(--color-text-muted);">
+                        {{ row.fee_structure.name }} · {{ row.fee_structure.term.name }}
+                      </div>
+                    </td>
+                    <td style="text-align:right; font-family:var(--font-mono);">₦{{ row.amount_due|floatformat:2 }}</td>
+                    <td style="text-align:right; font-family:var(--font-mono);">₦{{ row.total_paid|floatformat:2 }}</td>
+                    <td style="text-align:right; font-family:var(--font-mono); font-weight:700; {% if row.outstanding > 0 %}color:var(--color-danger, #dc2626);{% else %}color:#16a34a;{% endif %}">
+                      {% if row.outstanding > 0 %}
+                        ₦{{ row.outstanding|floatformat:2 }}
+                      {% else %}
+                        Cleared
+                      {% endif %}
+                    </td>
+                    <td style="text-align:right;">
+                      <input type="number" step="0.01" min="0"
+                             class="split-input"
+                             name="split_{{ row.assignment.pk }}"
+                             id="split_{{ row.assignment.pk }}"
+                             data-outstanding="{{ row.outstanding }}"
+                             value="{{ row.submitted_amount }}"
+                             placeholder="0.00"
+                             style="width:160px; text-align:right; font-family:var(--font-mono);"
+                             oninput="updateReconciliation()">
+                      <div class="credit-hint" id="hint_{{ row.assignment.pk }}"
+                           style="font-size:11px; color:#1d4ed8; font-weight:600; margin-top:3px; display:none;"></div>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <div id="reconciliationBar"
+               style="margin-top:var(--space-4); padding:var(--space-3); border-radius:8px; border:1px solid var(--color-border); background:var(--color-bg-subtle, #f8fafc); display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--space-3); align-items:center;">
+            <div style="display:flex; gap:var(--space-4); flex-wrap:wrap; font-family:var(--font-mono); font-size:var(--text-sm);">
+              <div>Total Received: <strong id="sumReceived">₦0.00</strong></div>
+              <div>Total Allocated: <strong id="sumAllocated">₦0.00</strong></div>
+              <div>Difference: <strong id="sumDiff">₦0.00</strong></div>
+              <div id="sumCreditWrap" style="display:none; color:#1d4ed8;">
+                Advance Credit: <strong id="sumCredit">₦0.00</strong>
+              </div>
+            </div>
+            <button type="submit" class="btn btn--primary" id="submitBtn">Save Family Payment &amp; Print Receipt</button>
+          </div>
+        </div>
+      </form>
+    {% else %}
+      <div class="card">
+        <p class="table__empty">
+          None of {{ selected_parent.full_name }}'s linked children have fee assignments yet.
+          Assign a fee structure to their class first.
+        </p>
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="card">
+      <p class="table__empty">Select a parent above to view their children's balances and record a family payment.</p>
+    </div>
+  {% endif %}
+
+  <script>
+    function fmtMoney(val) {
+      return '₦' + Number(val || 0).toLocaleString('en-NG', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function round2(n) {
+      return Math.round((Number(n) || 0) * 100) / 100;
+    }
+
+    function getInputs() {
+      return Array.from(document.querySelectorAll('.split-input'));
+    }
+
+    function payAllInFull() {
+      var total = 0;
+      getInputs().forEach(function (inp) {
+        var bal = round2(inp.getAttribute('data-outstanding'));
+        inp.value = bal > 0 ? bal.toFixed(2) : '';
+        total = round2(total + bal);
+      });
+      var totalEl = document.getElementById('id_total_amount');
+      if (totalEl && total > 0) {
+        totalEl.value = total.toFixed(2);
+      }
+      updateReconciliation();
+    }
+
+    function autoDistribute() {
+      var totalEl = document.getElementById('id_total_amount');
+      var remaining = round2(totalEl ? totalEl.value : 0);
+      if (remaining <= 0) {
+        return;
+      }
+      var inputs = getInputs();
+      inputs.forEach(function (inp) {
+        var bal = round2(inp.getAttribute('data-outstanding'));
+        if (remaining > 0 && bal > 0) {
+          var take = Math.min(bal, remaining);
+          inp.value = take.toFixed(2);
+          remaining = round2(remaining - take);
+        } else {
+          inp.value = '';
+        }
+      });
+      // Option A: if parent paid more than total debt, put extra on the first child row as Advance Credit
+      if (remaining > 0 && inputs.length > 0) {
+        var first = inputs[0];
+        var current = round2(first.value);
+        first.value = round2(current + remaining).toFixed(2);
+      }
+      updateReconciliation();
+    }
+
+    function clearSplits() {
+      getInputs().forEach(function (inp) { inp.value = ''; });
+      updateReconciliation();
+    }
+
+    function updateReconciliation() {
+      var totalEl = document.getElementById('id_total_amount');
+      if (!totalEl) return;
+      var received = round2(totalEl.value);
+      var allocated = 0;
+      var totalCredit = 0;
+
+      getInputs().forEach(function (inp) {
+        var val = round2(inp.value);
+        var bal = round2(inp.getAttribute('data-outstanding'));
+        allocated = round2(allocated + val);
+        var idSuffix = inp.id.replace('split_', '');
+        var hintEl = document.getElementById('hint_' + idSuffix);
+        var extra = round2(val - bal);
+        if (val > 0 && extra > 0) {
+          totalCredit = round2(totalCredit + extra);
+          if (hintEl) {
+            hintEl.textContent = 'Includes ' + fmtMoney(extra) + ' Advance Credit';
+            hintEl.style.display = 'block';
+          }
+        } else if (hintEl) {
+          hintEl.style.display = 'none';
+        }
+      });
+
+      var diff = round2(received - allocated);
+      document.getElementById('sumReceived').textContent = fmtMoney(received);
+      document.getElementById('sumAllocated').textContent = fmtMoney(allocated);
+      var diffEl = document.getElementById('sumDiff');
+      diffEl.textContent = fmtMoney(diff);
+      diffEl.style.color = (Math.abs(diff) < 0.005 && received > 0) ? '#16a34a' : '#dc2626';
+
+      var creditWrap = document.getElementById('sumCreditWrap');
+      if (totalCredit > 0) {
+        document.getElementById('sumCredit').textContent = fmtMoney(totalCredit);
+        creditWrap.style.display = 'block';
+      } else {
+        creditWrap.style.display = 'none';
+      }
+    }
+
+    var totalInput = document.getElementById('id_total_amount');
+    if (totalInput) {
+      totalInput.addEventListener('input', updateReconciliation);
+    }
+    updateReconciliation();
+  </script>
+{% endblock %}

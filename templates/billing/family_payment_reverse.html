@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}Reverse Family Payment {{ family_payment.receipt_number }} · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Reverse Family Payment</h1>
+      <p class="page-header__sub">
+        {{ family_payment.receipt_number }} · {{ family_payment.parent.full_name }} · ₦{{ family_payment.total_amount|floatformat:2 }}
+      </p>
+    </div>
+    <div class="quick-actions">
+      <a class="btn btn--secondary" href="{% url 'billing:family_payment_detail' family_payment.pk %}">← Cancel</a>
+    </div>
+  </div>
+
+  <div class="card" style="border:1px solid var(--color-danger, #dc2626); background:#fef2f2; margin-bottom:var(--space-4);">
+    <p style="margin:0;">
+      <strong>This will atomically reverse all {{ child_rows|length }} linked child payment{{ child_rows|length|pluralize }}:</strong>
+    </p>
+    <ul style="margin:var(--space-2) 0 0; padding-left:20px;">
+      {% for row in child_rows %}
+        <li>
+          {{ row.student.full_name }} ({{ row.klass.name }}) — ₦{{ row.amount|floatformat:2 }}
+          {% if row.credit_created > 0 %}
+            <span style="color:#1d4ed8;">(includes ₦{{ row.credit_created|floatformat:2 }} advance credit, which will be removed)</span>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div class="card">
+    <form method="post" class="form">
+      {% csrf_token %}
+      {% include "includes/form_errors.html" %}
+      {% for field in form %}
+        <div class="field">
+          <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.errors %}<p class="field__error">{{ field.errors.0 }}</p>{% endif %}
+        </div>
+      {% endfor %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--danger">Confirm Reversal</button>
+        <a class="btn btn--link" href="{% url 'billing:family_payment_detail' family_payment.pk %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

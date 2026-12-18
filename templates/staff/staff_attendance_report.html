@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}Staff Attendance Reports · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Staff Attendance Reports</h1>
+      <p class="page-header__sub">{{ label }} ({{ start_date|date:"j M Y" }} – {{ end_date|date:"j M Y" }})</p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      <a class="btn btn--primary" href="{% url 'staff:attendance_report_export' %}?{{ query_string }}">Export CSV</a>
+      <a class="btn btn--secondary" href="{% url 'staff:attendance' %}">Daily Roll Call</a>
+      <a class="btn btn--secondary" href="{% url 'staff:list' %}">Staff Directory</a>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_rep_period">Period</label>
+        <select id="id_rep_period" name="period" onchange="this.form.submit()">
+          <option value="daily" {% if period == 'daily' %}selected{% endif %}>Daily</option>
+          <option value="weekly" {% if period == 'weekly' %}selected{% endif %}>Weekly</option>
+          <option value="monthly" {% if period == 'monthly' %}selected{% endif %}>Monthly</option>
+          <option value="term" {% if period == 'term' %}selected{% endif %}>Term</option>
+          <option value="custom" {% if period == 'custom' %}selected{% endif %}>Custom range</option>
+        </select>
+      </div>
+
+      {% if period == 'daily' or period == 'weekly' %}
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_rep_date">Date</label>
+          <input id="id_rep_date" type="date" name="date" value="{{ start_date|date:'Y-m-d' }}">
+        </div>
+      {% elif period == 'monthly' %}
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_rep_month">Month</label>
+          <input id="id_rep_month" type="month" name="month" value="{{ month_value }}">
+        </div>
+      {% elif period == 'term' %}
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_rep_term">Term</label>
+          <select id="id_rep_term" name="term">
+            {% for t in terms %}
+              <option value="{{ t.pk }}" {% if selected_term and t.pk == selected_term.pk %}selected{% endif %}>{{ t.session.name }} · {{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      {% elif period == 'custom' %}
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_rep_start">From</label>
+          <input id="id_rep_start" type="date" name="start" value="{{ start_date|date:'Y-m-d' }}">
+        </div>
+        <div class="field" style="margin:0;">
+          <label class="field__label" for="id_rep_end">To</label>
+          <input id="id_rep_end" type="date" name="end" value="{{ end_date|date:'Y-m-d' }}">
+        </div>
+      {% endif %}
+
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_rep_type">Staff type</label>
+        <select id="id_rep_type" name="staff_type">
+          <option value="">All staff</option>
+          {% for val, label in staff_type_choices %}
+            <option value="{{ val }}" {% if staff_type == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <button type="submit" class="btn btn--secondary">Apply</button>
+    </form>
+  </div>
+
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:var(--space-3); margin-bottom:var(--space-4);">
+    <div><span class="field__help">Scheduled Days</span><div style="font-size:var(--text-xl); font-weight:800;">{{ totals.scheduled_days }}</div></div>
+    <div><span class="field__help">Present</span><div style="font-size:var(--text-xl); font-weight:800; color:#16a34a;">{{ totals.present }}</div></div>
+    <div><span class="field__help">Late</span><div style="font-size:var(--text-xl); font-weight:800; color:#d97706;">{{ totals.late }}</div></div>
+    <div><span class="field__help">Absent</span><div style="font-size:var(--text-xl); font-weight:800; color:#dc2626;">{{ totals.absent }}</div></div>
+    <div><span class="field__help">On Leave</span><div style="font-size:var(--text-xl); font-weight:800;">{{ totals.on_leave }}</div></div>
+    <div><span class="field__help">Overall Rate</span><div style="font-size:var(--text-xl); font-weight:800;">{% if totals.rate is not None %}{{ totals.rate }}%{% else %}—{% endif %}</div></div>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Staff Member</th>
+            <th scope="col">Type</th>
+            <th scope="col">Working Days</th>
+            <th scope="col">Scheduled</th>
+            <th scope="col">Present</th>
+            <th scope="col">Late</th>
+            <th scope="col">Absent</th>
+            <th scope="col">On Leave</th>
+            <th scope="col">Off Day</th>
+            <th scope="col">Rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+            <tr>
+              <td>
+                <a href="{% url 'staff:detail' r.staff.pk %}"><strong>{{ r.staff.full_name }}</strong></a>
+                {% if r.staff.job_title %}<div class="field__help">{{ r.staff.job_title }}</div>{% endif %}
+              </td>
+              <td>{{ r.staff.get_staff_type_display }}</td>
+              <td>{{ r.staff.working_days_display }}</td>
+              <td>{{ r.scheduled_days }}</td>
+              <td>{{ r.present }}</td>
+              <td>{{ r.late }}</td>
+              <td>{{ r.absent }}</td>
+              <td>{{ r.on_leave }}</td>
+              <td>{{ r.off_day }}</td>
+              <td><strong>{% if r.rate is not None %}{{ r.rate }}%{% else %}—{% endif %}</strong></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="10" class="table__empty">No staff attendance data for this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}Family Payment {{ family_payment.receipt_number }} · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Family Payment · {{ family_payment.receipt_number }}</h1>
+      <p class="page-header__sub">
+        <a href="{% url 'parents:detail' family_payment.parent.pk %}">{{ family_payment.parent.full_name }}</a>
+        · {{ family_payment.payment_date|date:"M j, Y" }}
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      <a class="btn btn--primary" href="{% url 'billing:family_payment_receipt' family_payment.pk %}">Print Family Receipt</a>
+      {% if can_manage and family_payment.status == 'active' %}
+        <a class="btn btn--secondary" href="{% url 'billing:family_payment_reverse' family_payment.pk %}">Reverse Family Payment</a>
+      {% endif %}
+      <a class="btn btn--secondary" href="{% url 'billing:family_payment_list' %}">All Family Payments</a>
+    </div>
+  </div>
+
+  {% if family_payment.status == 'reversed' %}
+    <div class="card" style="border:1px solid var(--color-danger, #dc2626); background:#fef2f2; margin-bottom:var(--space-4);">
+      <p style="margin:0;">
+        <strong style="color:#dc2626;">This family payment (and all linked child payments) has been reversed.</strong><br>
+        Reason: {{ family_payment.reversal_reason }}<br>
+        Reversed at: {{ family_payment.reversed_at|date:"M j, Y H:i" }}
+      </p>
+    </div>
+  {% endif %}
+
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:var(--space-4); margin-bottom:var(--space-4);">
+    <div>
+      <span class="field__help">Total Received</span>
+      <div style="font-weight:800; font-size:var(--text-xl); font-family:var(--font-mono);">₦{{ family_payment.total_amount|floatformat:2 }}</div>
+    </div>
+    <div>
+      <span class="field__help">Method</span>
+      <div style="font-weight:700;">{{ family_payment.get_method_display }}</div>
+    </div>
+    <div>
+      <span class="field__help">Reference</span>
+      <div style="font-weight:700;">{{ family_payment.reference|default:"—" }}</div>
+    </div>
+    <div>
+      <span class="field__help">Status</span>
+      <div>
+        {% if family_payment.status == 'active' %}
+          <span class="badge badge--success">Active</span>
+        {% else %}
+          <span class="badge badge--danger">Reversed</span>
+        {% endif %}
+      </div>
+    </div>
+    <div>
+      <span class="field__help">Current Family Balance</span>
+      <div style="font-weight:800; font-family:var(--font-mono); {% if family_outstanding > 0 %}color:var(--color-danger, #dc2626);{% else %}color:#16a34a;{% endif %}">
+        ₦{{ family_outstanding|floatformat:2 }}
+      </div>
+    </div>
+  </div>
+
+  {% if family_payment.notes %}
+    <div class="card" style="margin-bottom:var(--space-4);">
+      <span class="field__help">Notes</span>
+      <p style="margin:var(--space-1) 0 0;">{{ family_payment.notes }}</p>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <h2 class="card__title">Child Payment Splits</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Student</th>
+            <th scope="col">Class &amp; Fee Package</th>
+            <th scope="col" style="text-align:right;">Fee Applied (₦)</th>
+            <th scope="col" style="text-align:right;">Advance Credit (₦)</th>
+            <th scope="col" style="text-align:right;">Total Split (₦)</th>
+            <th scope="col" style="text-align:right;">Remaining Balance (₦)</th>
+            <th scope="col">Child Receipt</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in child_rows %}
+            <tr>
+              <td>
+                <a href="{% url 'students:detail' row.student.pk %}"><strong>{{ row.student.full_name }}</strong></a>
+                <div style="font-size:11px; color:var(--color-text-muted);">{{ row.student.admission_number }}</div>
+              </td>
+              <td>
+                <div>{{ row.klass.name }}</div>
+                <div style="font-size:11px; color:var(--color-text-muted);">{{ row.fee_structure.name }} · {{ row.fee_structure.term.name }}</div>
+              </td>
+              <td style="text-align:right; font-family:var(--font-mono);">₦{{ row.fee_applied|floatformat:2 }}</td>
+              <td style="text-align:right; font-family:var(--font-mono); {% if row.credit_created > 0 %}color:#1d4ed8; font-weight:600;{% endif %}">
+                {% if row.credit_created > 0 %}₦{{ row.credit_created|floatformat:2 }}{% else %}—{% endif %}
+              </td>
+              <td style="text-align:right; font-family:var(--font-mono); font-weight:700;">₦{{ row.amount|floatformat:2 }}</td>
+              <td style="text-align:right; font-family:var(--font-mono);">₦{{ row.remaining_balance|floatformat:2 }}</td>
+              <td>
+                {% if row.receipt %}
+                  <a href="{% url 'billing:receipt_detail' row.receipt.pk %}">{{ row.receipt.receipt_number }}</a>
+                {% endif %}
+                <div><a style="font-size:11px;" href="{% url 'billing:payment_detail' row.payment.pk %}">Payment detail</a></div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr style="font-weight:700;">
+            <td colspan="3">Total</td>
+            <td style="text-align:right; font-family:var(--font-mono); color:#1d4ed8;">
+              {% if total_credit_created > 0 %}₦{{ total_credit_created|floatformat:2 }}{% else %}—{% endif %}
+            </td>
+            <td style="text-align:right; font-family:var(--font-mono);">₦{{ family_payment.total_amount|floatformat:2 }}</td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <p class="field__help" style="margin-top:var(--space-3);">
+      Recorded by {{ family_payment.recorded_by.full_name|default:"—" }} on {{ family_payment.created_at|date:"M j, Y H:i" }}.
+    </p>
+  </div>
+{% endblock %}

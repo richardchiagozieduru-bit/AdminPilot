@@ -1224,6 +1224,7 @@ class PaymentListView(
                 "assignment__fee_structure__term",
                 "recorded_by",
                 "receipt",
+                "family_payment",
             )
         )
         return filter_payments_queryset(queryset, self.request.GET)
@@ -1709,6 +1710,7 @@ class PaymentDetailView(
                 "assignment__fee_structure__klass",
                 "recorded_by",
                 "receipt",
+                "family_payment",
             )
         )
 

@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+
+{% block title %}Admissions · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Admissions Lite</h1>
+      <p class="page-header__sub">
+        Track prospective students from application through acceptance and one-click enrollment.
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      {% if can_manage %}
+        <a class="btn btn--primary" href="{% url 'admissions:create' %}">+ New Application</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Pipeline KPIs -->
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:var(--space-3); margin-bottom:var(--space-4); text-align:center;">
+    <div>
+      <div class="field__help">New</div>
+      <div style="font-size:var(--text-2xl); font-weight:800;">{{ kpi_new }}</div>
+    </div>
+    <div>
+      <div class="field__help">Under Review</div>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:#b45309;">{{ kpi_under_review }}</div>
+    </div>
+    <div>
+      <div class="field__help">Accepted</div>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:#1d4ed8;">{{ kpi_accepted }}</div>
+    </div>
+    <div>
+      <div class="field__help">Waitlisted</div>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:#6b7280;">{{ kpi_waitlisted }}</div>
+    </div>
+    <div>
+      <div class="field__help">Enrolled</div>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:#16a34a;">{{ kpi_enrolled }}</div>
+    </div>
+    <div>
+      <div class="field__help">Rejected</div>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:#dc2626;">{{ kpi_rejected }}</div>
+    </div>
+    <div>
+      <div class="field__help">Withdrawn</div>
+      <div style="font-size:var(--text-2xl); font-weight:800; color:#6b7280;">{{ kpi_withdrawn }}</div>
+    </div>
+  </div>
+
+  {% if class_summary %}
+    <div class="card" style="margin-bottom:var(--space-4);">
+      <h2 class="card__title">Applications by Class</h2>
+      <div style="display:flex; flex-wrap:wrap; gap:var(--space-2);">
+        {% for item in class_summary %}
+          <a href="?target_class={{ item.target_class__id }}" class="badge badge--muted" style="text-decoration:none; padding:6px 10px;">
+            {{ item.target_class__name }}: <strong>{{ item.total }}</strong>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Filter Bar -->
+  <div class="card" style="margin-bottom:var(--space-4);">
+    <form method="get" class="form form--wide" role="search"
+          style="display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:flex-end;">
+      <div class="field" style="flex:1 1 200px; margin-bottom:0;">
+        <label class="field__label" for="q">Search</label>
+        <input type="text" name="q" id="q" value="{{ q }}" placeholder="Applicant, app #, guardian, phone">
+      </div>
+      <div class="field" style="flex:1 1 140px; margin-bottom:0;">
+        <label class="field__label" for="status">Status</label>
+        <select name="status" id="status">
+          <option value="">All statuses</option>
+          {% for value, label in status_choices %}
+            <option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="flex:1 1 140px; margin-bottom:0;">
+        <label class="field__label" for="target_class">Target Class</label>
+        <select name="target_class" id="target_class">
+          <option value="">All classes</option>
+          {% for c in classes %}
+            <option value="{{ c.pk }}"{% if selected_class_id == c.pk %} selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="flex:1 1 140px; margin-bottom:0;">
+        <label class="field__label" for="session">Session</label>
+        <select name="session" id="session">
+          <option value="">All sessions</option>
+          {% for s in sessions %}
+            <option value="{{ s.pk }}"{% if selected_session_id == s.pk %} selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-actions" style="margin-top:0; display:flex; gap:var(--space-2);">
+        <button type="submit" class="btn btn--primary">Filter</button>
+        <a class="btn btn--link" href="{% url 'admissions:dashboard' %}">Clear</a>
+      </div>
+    </form>
+  </div>
+
+  <!-- Applications Table -->
+  <div class="card">
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">App #</th>
+            <th scope="col">Applicant</th>
+            <th scope="col">Target Class</th>
+            <th scope="col">Session</th>
+            <th scope="col">Guardian</th>
+            <th scope="col">Applied</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for app in applications %}
+            <tr>
+              <td style="font-family:var(--font-mono); font-weight:700;">
+                <a href="{% url 'admissions:detail' app.pk %}">{{ app.application_number }}</a>
+              </td>
+              <td>
+                <a href="{% url 'admissions:detail' app.pk %}"><strong>{{ app.full_name }}</strong></a>
+                <div style="font-size:11px; color:var(--color-text-muted);">{{ app.get_gender_display }}</div>
+              </td>
+              <td>{{ app.target_class.name }}</td>
+              <td>{{ app.session.name }}</td>
+              <td>
+                <div>{{ app.guardian_name }}</div>
+                <div style="font-size:11px; color:var(--color-text-muted);">{{ app.guardian_phone }}</div>
+              </td>
+              <td>{{ app.application_date|date:"M j, Y" }}</td>
+              <td>
+                {% if app.status == 'enrolled' %}
+                  <span class="badge badge--success">Enrolled</span>
+                {% elif app.status == 'accepted' %}
+                  <span class="badge" style="background:#dbeafe; color:#1d4ed8;">Accepted</span>
+                {% elif app.status == 'under_review' %}
+                  <span class="badge badge--warning">Under Review</span>
+                {% elif app.status == 'rejected' %}
+                  <span class="badge badge--danger">Rejected</span>
+                {% else %}
+                  <span class="badge badge--muted">{{ app.get_status_display }}</span>
+                {% endif %}
+              </td>
+              <td style="white-space:nowrap;">
+                <a class="btn btn--link" href="{% url 'admissions:detail' app.pk %}">View</a>
+                {% if can_manage and app.can_convert %}
+                  <a class="btn btn--secondary" style="font-size:var(--text-xs);" href="{% url 'admissions:convert' app.pk %}">Convert</a>
+                {% elif app.converted_student_id %}
+                  <a class="btn btn--link" href="{% url 'students:detail' app.converted_student_id %}">Student</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="8" class="table__empty">
+                No admission applications found.
+                {% if can_manage %}
+                  <a href="{% url 'admissions:create' %}">Create the first application.</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if is_paginated %}
+    <nav class="quick-actions" aria-label="Pagination">
+      {% if page_obj.has_previous %}
+        <a class="btn btn--secondary"
+           href="?page={{ page_obj.previous_page_number }}&q={{ q|urlencode }}&status={{ selected_status|urlencode }}&target_class={{ selected_class_id|default:'' }}&session={{ selected_session_id|default:'' }}">Previous</a>
+      {% endif %}
+      <span class="page-header__sub">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="btn btn--secondary"
+           href="?page={{ page_obj.next_page_number }}&q={{ q|urlencode }}&status={{ selected_status|urlencode }}&target_class={{ selected_class_id|default:'' }}&session={{ selected_session_id|default:'' }}">Next</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

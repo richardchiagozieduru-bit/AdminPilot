@@ -30,7 +30,34 @@ class StudentStatus(models.TextChoices):
     INACTIVE = "inactive", "Inactive"
 
 
+class Parent(TenantScopedModel):
+    """Deduplicated parent/guardian record representing one family/person across siblings."""
+
+    full_name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=32, blank=True)
+    normalized_phone = models.CharField(max_length=32, blank=True, db_index=True)
+    email = models.EmailField(blank=True)
+    address = models.TextField(blank=True)
+    notes = models.TextField(blank=True, max_length=1000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta(TenantScopedModel.Meta):
+        db_table = "parents"
+        ordering = ("full_name", "id")
+
+    def __str__(self):
+        return self.full_name
+
+
 class Student(TenantScopedModel):
+    parent = models.ForeignKey(
+        Parent,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="children",
+    )
     first_name = models.CharField(max_length=100)
     middle_name = models.CharField(max_length=100, blank=True)
     last_name = models.CharField(max_length=100)

@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+
+{% block title %}{{ parent.full_name }} · Parents Directory · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{{ parent.full_name }}</h1>
+      <p class="page-header__sub">
+        {{ child_rows|length }} linked student{{ child_rows|length|pluralize }}
+        {% if child_rows|length >= 2 %}<span class="badge badge--success" style="margin-left:6px;">Multi-child family</span>{% endif %}
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      {% if can_record_payment and child_rows %}
+        <a class="btn btn--primary" href="{% url 'billing:parent_family_payment_create' parent.pk %}">Record Family Payment</a>
+      {% endif %}
+      {% if can_manage %}
+        <a class="btn btn--secondary" href="{% url 'parents:edit' parent.pk %}">Edit Parent</a>
+      {% endif %}
+      <a class="btn btn--secondary" href="{% url 'parents:list' %}">← Parents Directory</a>
+    </div>
+  </div>
+
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:var(--space-4); margin-bottom:var(--space-4);">
+    <div>
+      <span class="field__help">Phone</span>
+      <div style="font-weight:700;">{{ parent.phone|default:"—" }}</div>
+    </div>
+    <div>
+      <span class="field__help">Email</span>
+      <div style="font-weight:700;">{{ parent.email|default:"—" }}</div>
+    </div>
+    <div>
+      <span class="field__help">Address</span>
+      <div style="font-weight:700;">{{ parent.address|default:"—" }}</div>
+    </div>
+    <div>
+      <span class="field__help">Total Family Balance</span>
+      <div style="font-weight:800; font-size:var(--text-xl); font-family:var(--font-mono); {% if total_outstanding > 0 %}color:var(--color-danger, #dc2626);{% else %}color:#16a34a;{% endif %}">
+        ₦{{ total_outstanding|floatformat:2 }}
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <h2 class="card__title">Linked Children</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Student</th>
+            <th scope="col">Admission No.</th>
+            <th scope="col">Class</th>
+            <th scope="col">Outstanding Balance</th>
+            {% if can_manage %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in child_rows %}
+            <tr>
+              <td><a href="{% url 'students:detail' row.student.pk %}"><strong>{{ row.student.full_name }}</strong></a></td>
+              <td>{{ row.student.admission_number }}</td>
+              <td>{% if row.klass %}{{ row.klass.name }}{% else %}—{% endif %}</td>
+              <td style="font-family:var(--font-mono);">₦{{ row.outstanding|floatformat:2 }}</td>
+              {% if can_manage %}
+                <td>
+                  <form method="post" action="{% url 'parents:unlink_student' parent.pk row.student.pk %}" onsubmit="return confirm('Unlink {{ row.student.full_name }} from {{ parent.full_name }}?');">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn--secondary" style="font-size:var(--text-xs);">Unlink</button>
+                  </form>
+                </td>
+              {% endif %}
+            </tr>
+          {% empty %}
+            <tr><td colspan="{% if can_manage %}5{% else %}4{% endif %}" class="table__empty">No students linked to this parent yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if family_payments or can_record_payment %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-2); margin-bottom:var(--space-3);">
+        <h2 class="card__title" style="margin:0;">Family Payment History</h2>
+        {% if can_record_payment and child_rows %}
+          <a class="btn btn--secondary" href="{% url 'billing:parent_family_payment_create' parent.pk %}">+ Record Family Payment</a>
+        {% endif %}
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Family Receipt</th>
+              <th scope="col">Date</th>
+              <th scope="col">Method</th>
+              <th scope="col" style="text-align:right;">Total (₦)</th>
+              <th scope="col">Status</th>
+              <th scope="col"><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fp in family_payments %}
+              <tr>
+                <td style="font-family:var(--font-mono); font-weight:700;">
+                  <a href="{% url 'billing:family_payment_detail' fp.pk %}">{{ fp.receipt_number }}</a>
+                </td>
+                <td>{{ fp.payment_date|date:"M j, Y" }}</td>
+                <td>{{ fp.get_method_display }}</td>
+                <td style="text-align:right; font-family:var(--font-mono); font-weight:700;">₦{{ fp.total_amount|floatformat:2 }}</td>
+                <td>
+                  {% if fp.status == 'active' %}
+                    <span class="badge badge--success">Active</span>
+                  {% else %}
+                    <span class="badge badge--danger">Reversed</span>
+                  {% endif %}
+                </td>
+                <td style="white-space:nowrap;">
+                  <a class="btn btn--link" href="{% url 'billing:family_payment_detail' fp.pk %}">View</a>
+                  <a class="btn btn--link" href="{% url 'billing:family_payment_receipt' fp.pk %}">Receipt</a>
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6" class="table__empty">No family payments recorded for this parent yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if can_manage %}
+    <div class="card" style="margin-bottom: var(--space-4);">
+      <h2 class="card__title">Link Another Student</h2>
+      <form method="post" action="{% url 'parents:link_student' parent.pk %}" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+        {% csrf_token %}
+        <div class="field" style="margin:0; min-width:240px; flex:1;">
+          <label class="field__label" for="id_link_student">Select student</label>
+          <select id="id_link_student" name="student_id" required>
+            <option value="">— Choose student —</option>
+            {% for s in linkable_students %}
+              <option value="{{ s.pk }}">{{ s.full_name }} ({{ s.admission_number }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="btn btn--secondary">Link Student</button>
+      </form>
+    </div>
+
+    {% if merge_candidates %}
+      <div class="card">
+        <details>
+          <summary style="cursor:pointer; font-weight:700;">Merge Duplicate Parent Record</summary>
+          <p class="field__help" style="margin-top: var(--space-2);">
+            If another parent record is the same person, choose it below to move all its students into <strong>{{ parent.full_name }}</strong> and remove the duplicate.
+          </p>
+          <form method="post" action="{% url 'parents:merge' parent.pk %}" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end; margin-top: var(--space-3);" onsubmit="return confirm('Merge the selected duplicate into {{ parent.full_name }}? This cannot be undone.');">
+            {% csrf_token %}
+            <div class="field" style="margin:0; min-width:240px; flex:1;">
+              <label class="field__label" for="id_merge_src">Duplicate record to merge into {{ parent.full_name }}</label>
+              <select id="id_merge_src" name="source_parent_id" required>
+                <option value="">— Choose duplicate —</option>
+                {% for cand in merge_candidates %}
+                  <option value="{{ cand.pk }}">{{ cand.full_name }}{% if cand.phone %} · {{ cand.phone }}{% endif %}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <button type="submit" class="btn btn--danger">Merge &amp; Delete Duplicate</button>
+          </form>
+        </details>
+      </div>
+    {% endif %}
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ profile.full_name }}{% else %}Add Staff{% endif %} · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{% if is_edit %}Edit Staff Profile{% else %}Add Staff Member{% endif %}</h1>
+      <p class="page-header__sub">
+        {% if is_edit %}Update {{ profile.full_name }}'s working days, subjects, and details.{% else %}Add a part-time teacher or non-teaching staff member without requiring a login account.{% endif %}
+      </p>
+    </div>
+    <a class="btn btn--secondary" href="{% if is_edit %}{% url 'staff:detail' profile.pk %}{% else %}{% url 'staff:list' %}{% endif %}">← Back</a>
+  </div>
+
+  <div class="card" style="max-width: 680px;">
+    {% include "includes/form_errors.html" %}
+    <form method="post" class="form" novalidate>
+      {% csrf_token %}
+      {% for field in form %}
+        {% include "includes/field.html" %}
+      {% endfor %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary">{% if is_edit %}Save changes{% else %}Create staff profile{% endif %}</button>
+        <a class="btn btn--secondary" href="{% if is_edit %}{% url 'staff:detail' profile.pk %}{% else %}{% url 'staff:list' %}{% endif %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

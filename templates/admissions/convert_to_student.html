@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block title %}Convert {{ application.application_number }} to Student · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Convert to Student</h1>
+      <p class="page-header__sub">
+        {{ application.application_number }} · {{ application.full_name }} — Guardian: {{ application.guardian_name }} ({{ application.guardian_phone }})
+      </p>
+    </div>
+    <div class="quick-actions">
+      <a class="btn btn--secondary" href="{% url 'admissions:detail' application.pk %}">← Back to Application</a>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:var(--space-4); background:var(--color-bg-subtle, #f8fafc);">
+    <p style="margin:0;">
+      Converting this accepted application will automatically:
+      <strong>1)</strong> reserve the next official Admission Number,
+      <strong>2)</strong> link or create the deduplicated Parent profile (matching siblings by phone/email),
+      <strong>3)</strong> enroll the student into the selected Class / Session / Term, and
+      <strong>4)</strong> optionally assign the fee package.
+    </p>
+  </div>
+
+  <div class="card">
+    <form method="post" class="form">
+      {% csrf_token %}
+      {% include "includes/form_errors.html" %}
+      {% for field in form %}
+        <div class="field">
+          {% if field.field.widget.input_type == 'checkbox' %}
+            <label style="display:flex; gap:var(--space-2); align-items:center; font-weight:600;">
+              {{ field }} <span>{{ field.label }}</span>
+            </label>
+          {% else %}
+            <label class="field__label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          {% endif %}
+          {% if field.help_text %}<p class="field__help">{{ field.help_text }}</p>{% endif %}
+          {% if field.errors %}<p class="field__error">{{ field.errors.0 }}</p>{% endif %}
+        </div>
+      {% endfor %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary">Confirm &amp; Enroll Student</button>
+        <a class="btn btn--link" href="{% url 'admissions:detail' application.pk %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

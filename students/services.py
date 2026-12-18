@@ -154,11 +154,23 @@ def _assign_active_fee_structure(student, *, klass, session, term):
 # --------------------------------------------------------------------------- #
 @transaction.atomic
 def create_student(
-    *, institution, student, klass, session, term, actor=None, ip_address=None
+    *,
+    institution,
+    student,
+    klass,
+    session,
+    term,
+    actor=None,
+    ip_address=None,
+    assign_fee=True,
 ):
     student.institution_id = institution.pk
     student.admission_number = generate_admission_number(institution)
     student.save()
+    if student.parent_id is None:
+        from .parent_services import find_or_create_parent_for_student
+
+        find_or_create_parent_for_student(student)
 
     StudentEnrollment.unscoped.create(
         institution_id=institution.pk,
@@ -169,7 +181,8 @@ def create_student(
         enrolled_by=actor if getattr(actor, "pk", None) else None,
     )
 
-    _assign_active_fee_structure(student, klass=klass, session=session, term=term)
+    if assign_fee:
+        _assign_active_fee_structure(student, klass=klass, session=session, term=term)
 
     write_audit_log(
         institution_id=institution.pk,
@@ -661,6 +674,9 @@ def commit_import(*, batch, actor=None, ip_address=None):
             guardian_email=row.guardian_email,
             address=row.address,
         )
+        from .parent_services import find_or_create_parent_for_student
+
+        find_or_create_parent_for_student(student)
         StudentEnrollment.unscoped.create(
             institution_id=institution.pk,
             student=student,

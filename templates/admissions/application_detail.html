@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+
+{% block title %}{{ application.application_number }} · {{ application.full_name }} · Admissions · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{{ application.full_name }}</h1>
+      <p class="page-header__sub">
+        <span style="font-family:var(--font-mono); font-weight:700;">{{ application.application_number }}</span>
+        · Applying for <strong>{{ application.target_class.name }}</strong> ({{ application.session.name }})
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      {% if can_manage and application.can_convert %}
+        <a class="btn btn--primary" href="{% url 'admissions:convert' application.pk %}">Convert to Student</a>
+      {% endif %}
+      {% if application.is_converted %}
+        <a class="btn btn--primary" href="{% url 'students:detail' application.converted_student_id %}">View Student Profile</a>
+      {% elif can_manage %}
+        <a class="btn btn--secondary" href="{% url 'admissions:edit' application.pk %}">Edit Application</a>
+      {% endif %}
+      <a class="btn btn--secondary" href="{% url 'admissions:dashboard' %}">← Admissions</a>
+    </div>
+  </div>
+
+  {% if application.is_converted %}
+    <div class="card" style="border:1px solid #16a34a; background:#f0fdf4; margin-bottom:var(--space-4);">
+      <p style="margin:0;">
+        <strong style="color:#16a34a;">Enrolled Student</strong> — Converted on {{ application.converted_at|date:"M j, Y H:i" }} as
+        <a href="{% url 'students:detail' application.converted_student_id %}">
+          <strong>{{ application.converted_student.full_name }} ({{ application.converted_student.admission_number }})</strong>
+        </a>.
+      </p>
+    </div>
+  {% endif %}
+
+  <div class="card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:var(--space-4); margin-bottom:var(--space-4);">
+    <div>
+      <span class="field__help">Status</span>
+      <div>
+        {% if application.status == 'enrolled' %}
+          <span class="badge badge--success">Enrolled</span>
+        {% elif application.status == 'accepted' %}
+          <span class="badge" style="background:#dbeafe; color:#1d4ed8;">Accepted</span>
+        {% elif application.status == 'under_review' %}
+          <span class="badge badge--warning">Under Review</span>
+        {% elif application.status == 'rejected' %}
+          <span class="badge badge--danger">Rejected</span>
+        {% else %}
+          <span class="badge badge--muted">{{ application.get_status_display }}</span>
+        {% endif %}
+      </div>
+    </div>
+    <div>
+      <span class="field__help">Applied Date</span>
+      <div style="font-weight:700;">{{ application.application_date|date:"M j, Y" }}</div>
+    </div>
+    <div>
+      <span class="field__help">Assessment Score</span>
+      <div style="font-weight:700;">{{ application.assessment_score|default:"—" }}</div>
+    </div>
+    <div>
+      <span class="field__help">Interview Date</span>
+      <div style="font-weight:700;">{% if application.interview_date %}{{ application.interview_date|date:"M j, Y" }}{% else %}—{% endif %}</div>
+    </div>
+    <div>
+      <span class="field__help">Decision Date</span>
+      <div style="font-weight:700;">{% if application.decision_date %}{{ application.decision_date|date:"M j, Y" }}{% else %}—{% endif %}</div>
+    </div>
+  </div>
+
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:var(--space-4); margin-bottom:var(--space-4);">
+    <div class="card">
+      <h2 class="card__title">Applicant Details</h2>
+      <p><strong>Gender:</strong> {{ application.get_gender_display }}</p>
+      <p><strong>Date of Birth:</strong> {{ application.date_of_birth|date:"M j, Y" }}</p>
+      <p><strong>Previous School:</strong> {{ application.previous_school|default:"—" }}</p>
+      <p><strong>Previous Class:</strong> {{ application.previous_class|default:"—" }}</p>
+      <p><strong>Documents Checklist:</strong> {{ application.documents_checklist|default:"—" }}</p>
+      {% if application.notes %}<p><strong>Notes:</strong> {{ application.notes }}</p>{% endif %}
+    </div>
+    <div class="card">
+      <h2 class="card__title">Parent / Guardian</h2>
+      <p><strong>Guardian Name:</strong> {{ application.guardian_name }}</p>
+      <p><strong>Phone:</strong> {{ application.guardian_phone }}</p>
+      <p><strong>Email:</strong> {{ application.guardian_email|default:"—" }}</p>
+      <p><strong>Father's Name:</strong> {{ application.father_name|default:"—" }}</p>
+      <p><strong>Mother's Name:</strong> {{ application.mother_name|default:"—" }}</p>
+      <p><strong>Address:</strong> {{ application.address|default:"—" }}</p>
+    </div>
+  </div>
+
+  {% if application.decision_notes or application.reviewed_by %}
+    <div class="card" style="margin-bottom:var(--space-4);">
+      <h2 class="card__title">Review &amp; Decision Summary</h2>
+      {% if application.reviewed_by %}<p><strong>Reviewed By:</strong> {{ application.reviewed_by.full_name }}</p>{% endif %}
+      {% if application.decision_notes %}<p>{{ application.decision_notes }}</p>{% endif %}
+    </div>
+  {% endif %}
+
+  {% if can_manage and not application.is_converted and status_form %}
+    <div class="card">
+      <h2 class="card__title">Update Review / Decision</h2>
+      <form method="post" action="{% url 'admissions:update_status' application.pk %}" class="form form--wide">
+        {% csrf_token %}
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:var(--space-3);">
+          <div class="field" style="margin:0;">
+            <label class="field__label" for="{{ status_form.status.id_for_label }}">{{ status_form.status.label }}</label>
+            {{ status_form.status }}
+          </div>
+          <div class="field" style="margin:0;">
+            <label class="field__label" for="{{ status_form.assessment_score.id_for_label }}">{{ status_form.assessment_score.label }}</label>
+            {{ status_form.assessment_score }}
+          </div>
+          <div class="field" style="margin:0;">
+            <label class="field__label" for="{{ status_form.interview_date.id_for_label }}">{{ status_form.interview_date.label }}</label>
+            {{ status_form.interview_date }}
+          </div>
+        </div>
+        <div class="field" style="margin-top:var(--space-3);">
+          <label class="field__label" for="{{ status_form.decision_notes.id_for_label }}">{{ status_form.decision_notes.label }}</label>
+          {{ status_form.decision_notes }}
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--primary">Update Status</button>
+          {% if application.can_convert %}
+            <a class="btn btn--secondary" href="{% url 'admissions:convert' application.pk %}">Convert to Student →</a>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+  {% endif %}
+{% endblock %}

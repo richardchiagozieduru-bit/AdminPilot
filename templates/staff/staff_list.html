@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block title %}Staff Directory · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Staff Directory</h1>
+      <p class="page-header__sub">
+        {{ active_count }} active · {{ teaching_count }} teaching · {{ part_time_count }} part-time
+      </p>
+    </div>
+    <div class="quick-actions" style="display:flex; gap:var(--space-2); flex-wrap:wrap;">
+      <a class="btn btn--secondary" href="{% url 'staff:attendance_report' %}">Attendance Reports</a>
+      <a class="btn btn--secondary" href="{% url 'staff:attendance' %}">Daily Staff Attendance</a>
+      <a class="btn btn--primary" href="{% url 'staff:create' %}">+ Add Staff</a>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-4);">
+    <form method="get" style="display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:flex-end;">
+      <div class="field" style="margin:0; min-width:200px; flex:1;">
+        <label class="field__label" for="id_staff_q">Search</label>
+        <input id="id_staff_q" type="text" name="q" value="{{ q }}" placeholder="Name, title, email, phone">
+      </div>
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_staff_type">Type</label>
+        <select id="id_staff_type" name="staff_type" onchange="this.form.submit()">
+          <option value="">All types</option>
+          {% for val, label in staff_type_choices %}
+            <option value="{{ val }}" {% if active_staff_type == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_emp_type">Employment</label>
+        <select id="id_emp_type" name="employment_type" onchange="this.form.submit()">
+          <option value="">All</option>
+          {% for val, label in employment_type_choices %}
+            <option value="{{ val }}" {% if active_employment_type == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin:0;">
+        <label class="field__label" for="id_staff_status">Status</label>
+        <select id="id_staff_status" name="status" onchange="this.form.submit()">
+          <option value="active" {% if active_status == 'active' %}selected{% endif %}>Active</option>
+          <option value="inactive" {% if active_status == 'inactive' %}selected{% endif %}>Inactive</option>
+          <option value="all" {% if active_status == 'all' %}selected{% endif %}>All</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn--secondary">Filter</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Name &amp; Title</th>
+            <th scope="col">Type / Employment</th>
+            <th scope="col">Working Days</th>
+            <th scope="col">Subjects / Classes</th>
+            <th scope="col">Login</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in enriched_staff %}
+            {% with s=item.profile %}
+              <tr>
+                <td>
+                  <a href="{% url 'staff:detail' s.pk %}"><strong>{{ s.full_name }}</strong></a>
+                  {% if not s.is_active %}<span class="badge badge--muted" style="margin-left:4px;">Inactive</span>{% endif %}
+                  {% if s.job_title %}<div class="field__help">{{ s.job_title }}</div>{% endif %}
+                  {% if s.phone or s.email %}
+                    <div class="field__help">{{ s.phone }}{% if s.phone and s.email %} · {% endif %}{{ s.email }}</div>
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="badge badge--muted">{{ s.get_staff_type_display }}</span>
+                  <div class="field__help">{{ s.get_employment_type_display }}</div>
+                </td>
+                <td>{{ s.working_days_display }}</td>
+                <td>
+                  {% if item.subjects %}<div>{{ item.subjects|join:", " }}</div>{% endif %}
+                  {% if item.classes %}<div class="field__help">Form: {{ item.classes|join:", " }}</div>{% endif %}
+                  {% if not item.subjects and not item.classes %}<span class="field__help">—</span>{% endif %}
+                </td>
+                <td>
+                  {% if s.user %}
+                    <span class="badge badge--success">{{ s.user.role }}</span>
+                  {% else %}
+                    <span class="badge badge--muted">Directory only</span>
+                  {% endif %}
+                </td>
+                <td style="white-space:nowrap;">
+                  <a class="btn btn--secondary" style="font-size:var(--text-xs);" href="{% url 'staff:detail' s.pk %}">View</a>
+                  <a class="btn btn--secondary" style="font-size:var(--text-xs);" href="{% url 'staff:edit' s.pk %}">Edit</a>
+                </td>
+              </tr>
+            {% endwith %}
+          {% empty %}
+            <tr><td colspan="6" class="table__empty">No staff profiles match this filter.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

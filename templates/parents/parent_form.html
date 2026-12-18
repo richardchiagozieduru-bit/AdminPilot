@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ parent.full_name }}{% else %}Add Parent{% endif %} · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{% if is_edit %}Edit Parent Profile{% else %}Add Parent / Guardian{% endif %}</h1>
+    </div>
+    <a class="btn btn--secondary" href="{% if is_edit %}{% url 'parents:detail' parent.pk %}{% else %}{% url 'parents:list' %}{% endif %}">← Back</a>
+  </div>
+
+  <div class="card" style="max-width: 640px;">
+    {% include "includes/form_errors.html" %}
+    <form method="post" class="form" novalidate>
+      {% csrf_token %}
+      {% for field in form %}
+        {% if field.name == 'sync_to_children' and not is_edit %}
+        {% else %}
+          {% include "includes/field.html" %}
+        {% endif %}
+      {% endfor %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--primary">{% if is_edit %}Save changes{% else %}Create parent{% endif %}</button>
+        <a class="btn btn--secondary" href="{% if is_edit %}{% url 'parents:detail' parent.pk %}{% else %}{% url 'parents:list' %}{% endif %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

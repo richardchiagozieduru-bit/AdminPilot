@@ -31,6 +31,8 @@ from platform_admin.services import ApprovalError, approve_institution, reject_i
 # separately below because approval writes to it by design.
 TENANT_TABLES = (
     "students",
+    "parents",
+    "admission_applications",
     "student_enrollments",
     "classes",
     "sessions",
@@ -41,6 +43,7 @@ TENANT_TABLES = (
     "master_fee_package_items",
     "student_fee_assignments",
     "student_fee_items",
+    "family_payments",
     "payments",
     "payment_item_allocations",
     "receipts",
@@ -51,6 +54,9 @@ TENANT_TABLES = (
     "period_slots",
     "timetable_entries",
     "timetable_import_batches",
+    "staff_profiles",
+    "staff_subjects",
+    "staff_attendance_records",
     "bulk_import_batches",
     "bulk_import_rows",
     "institution_number_sequences",
