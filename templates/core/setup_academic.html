@@ -14,10 +14,11 @@ the wizard never produces one. See InstitutionSetupWizardView.save_academic.
 {% block setup_content %}
   <div class="page-header">
     <div>
-      <h1>Your first session and term</h1>
+      <h1>Your current session and term</h1>
       <p class="page-header__sub">
-        Both are set as current, so the dashboard and new records know where they
-        belong. You can add more later under Academic Structure.
+        Enter the session and term your school is currently running. Both are set
+        as current so the dashboard and new records know where they belong — you
+        can add other terms or sessions later under Academic Structure.
       </p>
     </div>
   </div>
@@ -34,7 +35,7 @@ the wizard never produces one. See InstitutionSetupWizardView.save_academic.
     </div>
 
     <div class="card">
-      <p class="card__title">First term of this session</p>
+      <p class="card__title">Term of this session</p>
       {% with form=term_form %}
         {% include "includes/form_errors.html" %}
         {% for field in form %}

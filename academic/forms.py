@@ -104,7 +104,7 @@ class TermForm(InstitutionScopedFormMixin, DateRangeMixin, AccessibleModelForm):
         model = Term
         fields = ("session", "name", "start_date", "end_date")
         labels = {"name": "Term name"}
-        help_texts = {"name": 'For example "First Term".'}
+        help_texts = {"name": 'For example "First Term", "Second Term", or "Third Term".'}
         widgets = {
             "start_date": forms.DateInput(attrs={"type": "date"}),
             "end_date": forms.DateInput(attrs={"type": "date"}),

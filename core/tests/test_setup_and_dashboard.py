@@ -23,7 +23,9 @@ early enough for the view's own inserts to satisfy the BLOCK predicate.
 
 import datetime
 from decimal import Decimal
+import re
 
+from django.core import mail
 from django.test import TestCase
 from django.urls import reverse
 
@@ -98,6 +100,7 @@ class RegistrationToDashboardJourneyTests(TestCase):
 
     def test_register_approve_sign_in_configure_and_land(self):
         # --- Phase 2, step 1: the public registration form ---------------------
+        mail.outbox.clear()
         response = self.client.post(
             reverse("accounts:register"),
             {
@@ -110,7 +113,12 @@ class RegistrationToDashboardJourneyTests(TestCase):
                 "password2": PASSWORD,
             },
         )
-        self.assertRedirects(response, reverse("accounts:register_pending"))
+        self.assertRedirects(response, reverse("accounts:register_verify"))
+        otp = re.search(r"\b(\d{6})\b", mail.outbox[0].body).group(1)
+        verify_resp = self.client.post(
+            reverse("accounts:register_verify"), {"code": otp}
+        )
+        self.assertRedirects(verify_resp, reverse("accounts:register_pending"))
 
         institution = Institution.objects.get(name="Sunrise Academy")
         self.assertEqual(institution.status, Institution.Status.PENDING)
@@ -180,7 +188,7 @@ class RegistrationToDashboardJourneyTests(TestCase):
         # --- Phase 3, step 2: first session and first term ---------------------
         response = self.client.get(reverse("core:setup"))
         self.assertEqual(response.context["step"], "academic")
-        self.assertContains(response, "Your first session and term")
+        self.assertContains(response, "Your current session and term")
 
         response = self.client.post(reverse("core:setup"), academic_post())
         self.assertRedirects(response, reverse("core:setup"))
