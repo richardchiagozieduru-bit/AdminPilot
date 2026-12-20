@@ -3,6 +3,68 @@
 {% block title %}Master Timetable · AdminPilot{% endblock %}
 
 {% block content %}
+  <style>
+    main.content {
+      max-width: 100%;
+      padding-left: var(--space-4);
+      padding-right: var(--space-4);
+    }
+    .master-tt-card {
+      padding: var(--space-3);
+    }
+    .master-tt-table {
+      width: 100%;
+      table-layout: auto;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .master-tt-table th,
+    .master-tt-table td {
+      padding: 8px 10px;
+      border-right: 1px solid var(--color-border-subtle);
+      vertical-align: middle;
+    }
+    .master-tt-table th:last-child,
+    .master-tt-table td:last-child {
+      border-right: 0;
+    }
+    .master-tt-table thead th.master-tt-day-col,
+    .master-tt-day-col {
+      width: 84px;
+      min-width: 84px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .master-tt-table thead th.master-tt-period-col,
+    .master-tt-period-col {
+      width: 96px;
+      min-width: 96px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .master-tt-table thead th.master-tt-class-col,
+    .master-tt-class-col {
+      text-align: center;
+      min-width: 125px;
+      white-space: normal;
+      word-wrap: break-word;
+    }
+    .master-tt-table tr.master-tt-day-end td,
+    .master-tt-table tr.master-tt-day-end th {
+      border-bottom: 2px solid var(--color-border);
+    }
+    .master-tt-subject {
+      display: block;
+      line-height: 1.25;
+      font-weight: 600;
+    }
+    .master-tt-meta {
+      font-size: 11px;
+      color: var(--color-text-muted);
+      line-height: 1.3;
+      margin-top: 2px;
+    }
+  </style>
   <div class="page-header">
     <div>
       <h1>Master Timetable</h1>
@@ -94,7 +156,7 @@
     </div>
   {% endif %}
 
-  <div class="card">
+  <div class="card master-tt-card">
     {% if not periods %}
       <div style="text-align:center; padding: var(--space-6) var(--space-4);">
         <h2 style="margin-bottom: var(--space-2);">No timetable published for this term yet</h2>
@@ -115,13 +177,13 @@
       </div>
     {% else %}
       <div class="table-wrap">
-        <table class="table">
+        <table class="table master-tt-table">
           <thead>
             <tr>
-              <th scope="col">Day</th>
-              <th scope="col">Period</th>
+              <th scope="col" class="master-tt-day-col">Day</th>
+              <th scope="col" class="master-tt-period-col">Period</th>
               {% for klass in classes %}
-                <th scope="col">
+                <th scope="col" class="master-tt-class-col">
                   {% if not is_staff_user or klass in managed_classes %}
                     <a href="{% url 'timetable:class_timetable' klass.pk %}?session={{ selected_session.pk }}&amp;term={{ selected_term.pk }}" style="color:inherit; text-decoration:underline;">{{ klass.name }}</a>
                   {% else %}
@@ -134,30 +196,30 @@
           <tbody>
             {% for d_block in day_rows %}
               {% for p_row in d_block.period_rows %}
-                <tr{% if p_row.period.is_break %} style="background: rgba(245, 158, 11, 0.12);"{% endif %}>
+                <tr class="{% if forloop.last %}master-tt-day-end{% endif %}"{% if p_row.period.is_break %} style="background: rgba(245, 158, 11, 0.12);"{% endif %}>
                   {% if forloop.first %}
-                    <th scope="row" rowspan="{{ d_block.period_rows|length }}" style="vertical-align: middle; font-weight: 700;">
+                    <th scope="row" class="master-tt-day-col" rowspan="{{ d_block.period_rows|length }}" style="vertical-align: middle; font-weight: 700;">
                       {{ d_block.day_label }}
                     </th>
                   {% endif %}
-                  <td style="white-space: nowrap;">
+                  <td class="master-tt-period-col">
                     <strong>{{ p_row.period.label }}</strong>
                     {% if p_row.period.time_range %}
-                      <div class="field__help">{{ p_row.period.time_range }}</div>
+                      <div class="master-tt-meta">{{ p_row.period.time_range }}</div>
                     {% endif %}
                   </td>
                   {% for cell in p_row.cells %}
-                    <td style="text-align:center; vertical-align:middle;">
+                    <td class="master-tt-class-col">
                       {% if p_row.period.is_break %}
                         <span class="badge badge--warning">Break</span>
                       {% elif cell.entry %}
                         {% if cell.entry.entry_type == 'lesson' %}
-                          <strong>{{ cell.entry.display_title }}</strong>
+                          <span class="master-tt-subject">{{ cell.entry.display_title }}</span>
                           {% if cell.entry.display_teacher %}
-                            <div class="field__help">{{ cell.entry.display_teacher }}</div>
+                            <div class="master-tt-meta">{{ cell.entry.display_teacher }}</div>
                           {% endif %}
                           {% if cell.entry.room_name %}
-                            <div class="field__help">{{ cell.entry.room_name }}</div>
+                            <div class="master-tt-meta">{{ cell.entry.room_name }}</div>
                           {% endif %}
                         {% elif cell.entry.entry_type == 'activity' %}
                           <span class="badge badge--muted">{{ cell.entry.display_title }}</span>
