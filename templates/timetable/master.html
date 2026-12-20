@@ -64,6 +64,36 @@
       line-height: 1.3;
       margin-top: 2px;
     }
+    /* Per-day soft color coding (0=Mon .. 5=Sat) */
+    .master-tt-table tr.master-tt-day-0 th.master-tt-day-col { background: #eff6ff; border-left: 4px solid #3b82f6; color: #1e3a8a; }
+    .master-tt-table tr.master-tt-day-1 th.master-tt-day-col { background: #ecfdf5; border-left: 4px solid #10b981; color: #065f46; }
+    .master-tt-table tr.master-tt-day-2 th.master-tt-day-col { background: #f5f3ff; border-left: 4px solid #8b5cf6; color: #4c1d95; }
+    .master-tt-table tr.master-tt-day-3 th.master-tt-day-col { background: #fff1f2; border-left: 4px solid #f43f5e; color: #881337; }
+    .master-tt-table tr.master-tt-day-4 th.master-tt-day-col { background: #f0fdfa; border-left: 4px solid #14b8a6; color: #115e59; }
+    .master-tt-table tr.master-tt-day-5 th.master-tt-day-col { background: #eef2ff; border-left: 4px solid #6366f1; color: #312e81; }
+
+    .master-tt-table tr.master-tt-day-0 td { background: rgba(59, 130, 246, 0.04); }
+    .master-tt-table tr.master-tt-day-1 td { background: rgba(16, 185, 129, 0.04); }
+    .master-tt-table tr.master-tt-day-2 td { background: rgba(139, 92, 246, 0.04); }
+    .master-tt-table tr.master-tt-day-3 td { background: rgba(244, 63, 94, 0.04); }
+    .master-tt-table tr.master-tt-day-4 td { background: rgba(20, 184, 166, 0.04); }
+    .master-tt-table tr.master-tt-day-5 td { background: rgba(99, 102, 241, 0.04); }
+
+    .master-tt-table tr.master-tt-break td { background: rgba(245, 158, 11, 0.14); }
+
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-0 th.master-tt-day-col { background: rgba(59, 130, 246, 0.18); color: var(--color-text); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-1 th.master-tt-day-col { background: rgba(16, 185, 129, 0.18); color: var(--color-text); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-2 th.master-tt-day-col { background: rgba(139, 92, 246, 0.18); color: var(--color-text); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-3 th.master-tt-day-col { background: rgba(244, 63, 94, 0.18); color: var(--color-text); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-4 th.master-tt-day-col { background: rgba(20, 184, 166, 0.18); color: var(--color-text); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-5 th.master-tt-day-col { background: rgba(99, 102, 241, 0.18); color: var(--color-text); }
+
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-0 td { background: rgba(59, 130, 246, 0.07); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-1 td { background: rgba(16, 185, 129, 0.07); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-2 td { background: rgba(139, 92, 246, 0.07); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-3 td { background: rgba(244, 63, 94, 0.07); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-4 td { background: rgba(20, 184, 166, 0.07); }
+    [data-theme="dark"] .master-tt-table tr.master-tt-day-5 td { background: rgba(99, 102, 241, 0.07); }
   </style>
   <div class="page-header">
     <div>
@@ -196,7 +226,7 @@
           <tbody>
             {% for d_block in day_rows %}
               {% for p_row in d_block.period_rows %}
-                <tr class="{% if forloop.last %}master-tt-day-end{% endif %}"{% if p_row.period.is_break %} style="background: rgba(245, 158, 11, 0.12);"{% endif %}>
+                <tr class="master-tt-day-{{ d_block.day }}{% if p_row.period.is_break %} master-tt-break{% endif %}{% if forloop.last %} master-tt-day-end{% endif %}">
                   {% if forloop.first %}
                     <th scope="row" class="master-tt-day-col" rowspan="{{ d_block.period_rows|length }}" style="vertical-align: middle; font-weight: 700;">
                       {{ d_block.day_label }}
