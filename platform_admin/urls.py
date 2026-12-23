@@ -61,6 +61,11 @@ urlpatterns = [
         name="reject_institution",
     ),
     path(
+        "institutions/<int:pk>/reopen/",
+        views.ReopenInstitutionView.as_view(),
+        name="reopen_institution",
+    ),
+    path(
         "feedback/",
         views.FeedbackListView.as_view(),
         name="feedback_list",

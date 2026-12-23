@@ -22,6 +22,32 @@ from core.models import Institution
 from .models import User
 
 
+def duplicate_registration_email_message(institution_status):
+    """Status-aware message when registering with an email that already exists.
+
+    Deliberately does not reveal `review_note` on unauthenticated registration.
+    """
+    if institution_status == Institution.Status.REJECTED:
+        return (
+            "A school registration with this email already exists and was not approved. "
+            "Please contact AdminPilot support to appeal or get help instead of registering again."
+        )
+    if institution_status == Institution.Status.PENDING:
+        return (
+            "An account with this email already exists and your school's registration is "
+            "pending approval. We'll email you once it's reviewed."
+        )
+    if institution_status == Institution.Status.SUSPENDED:
+        return (
+            "An account with this email already exists for a suspended school. "
+            "Please contact AdminPilot support."
+        )
+    return (
+        "An account with this email already exists. "
+        "If your school has already registered, sign in instead."
+    )
+
+
 class InstitutionRegistrationForm(AccessibleFormMixin, forms.Form):
     """The public registration form."""
 
@@ -65,10 +91,15 @@ class InstitutionRegistrationForm(AccessibleFormMixin, forms.Form):
     def clean_owner_email(self):
         email = self.cleaned_data["owner_email"]
         with auth_lookup_context():
-            if User.objects.filter(email__iexact=email).exists():
+            existing = (
+                User.objects.select_related("institution")
+                .filter(email__iexact=email)
+                .only("id", "institution__status")
+                .first()
+            )
+            if existing is not None:
                 raise forms.ValidationError(
-                    "An account with this email already exists. "
-                    "If your school has already registered, sign in instead."
+                    duplicate_registration_email_message(existing.institution.status)
                 )
         return email
 
@@ -128,12 +159,21 @@ class InstitutionLoginForm(AccessibleFormMixin, AuthenticationForm):
 
         institution = user.institution
         if institution.status != Institution.Status.APPROVED:
-            raise forms.ValidationError(
-                self.STATUS_MESSAGES.get(
+            reason = (institution.review_note or "").strip()
+            if institution.status == Institution.Status.REJECTED and reason:
+                message = (
+                    f"Your school's registration was not approved. "
+                    f"Reason: {reason} "
+                    f"Please contact AdminPilot support if you think this is a mistake."
+                )
+            else:
+                message = self.STATUS_MESSAGES.get(
                     institution.status,
                     "Your school's account is not active. "
                     "Please contact AdminPilot support.",
-                ),
+                )
+            raise forms.ValidationError(
+                message,
                 code="institution_not_approved",
             )
 

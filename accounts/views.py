@@ -50,6 +50,7 @@ from .forms import (
     UserAcceptInviteForm,
     UserInviteForm,
     UserUpdateForm,
+    duplicate_registration_email_message,
 )
 from .models import User
 from .services import (
@@ -148,11 +149,17 @@ class RegistrationVerifyView(FormView):
             return self.form_invalid(form)
 
         with auth_lookup_context():
-            if User.objects.filter(email__iexact=email).exists():
+            existing = (
+                User.objects.select_related("institution")
+                .filter(email__iexact=email)
+                .only("id", "institution__status")
+                .first()
+            )
+            if existing is not None:
                 self.request.session.pop(_PENDING_REGISTRATION_SESSION_KEY, None)
                 messages.error(
                     self.request,
-                    "An account with this email already exists. Please sign in instead.",
+                    duplicate_registration_email_message(existing.institution.status),
                 )
                 return redirect("accounts:register")
 

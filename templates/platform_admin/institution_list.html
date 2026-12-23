@@ -103,6 +103,13 @@ never queries those tables, not because this template omits them.
                       <button type="submit" class="btn btn--danger">Confirm rejection</button>
                     </form>
                   </details>
+                {% elif institution.status == 'rejected' %}
+                  <form method="post"
+                        action="{% url 'platform_admin:reopen_institution' institution.pk %}"
+                        style="display:inline;">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn--secondary">Re-open for review</button>
+                  </form>
                 {% endif %}
               </td>
             </tr>

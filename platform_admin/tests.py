@@ -25,7 +25,12 @@ from accounts.services import register_institution
 from core.middleware import institution_db_context
 from core.models import Institution
 from platform_admin.models import FeedbackSubmission, PlatformUser
-from platform_admin.services import ApprovalError, approve_institution, reject_institution
+from platform_admin.services import (
+    ApprovalError,
+    approve_institution,
+    reject_institution,
+    reopen_institution,
+)
 
 # Every table carrying an institution_id (docs/02_Database.md). `users` is listed
 # separately below because approval writes to it by design.
@@ -257,6 +262,88 @@ class RejectionTests(PlatformIsolationTestCase):
             approve_institution(self.pending, self.reviewer)
         with self.assertRaises(ApprovalError):
             reject_institution(self.pending, self.reviewer, "Overwrite reason.")
+
+    def test_reopen_transitions_rejected_to_pending_without_touching_tenant_tables(self):
+        reject_institution(self.pending, self.reviewer, "Missing verification doc.")
+        other_reviewer = PlatformUser.objects.create_user(
+            email="reviewer2@adminpilot.test",
+            password="correct-horse-9",
+            full_name="Second Reviewer",
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            reopen_institution(self.pending, other_reviewer)
+
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, Institution.Status.PENDING)
+        self.assertEqual(self.pending.reviewed_by, other_reviewer)
+        self.assertIsNotNone(self.pending.reviewed_at)
+        self.assertEqual(self.pending.review_note, "Missing verification doc.")
+
+        touched = tenant_tables_in(captured.captured_queries)
+        self.assertEqual(touched, set())
+        writes_to_users = [
+            q["sql"]
+            for q in captured.captured_queries
+            if "users" in q["sql"].lower()
+            and any(verb in q["sql"].lower() for verb in ("update", "insert", "delete"))
+        ]
+        self.assertEqual(writes_to_users, [])
+
+    def test_reject_reopen_approve_full_recovery_flow(self):
+        reject_institution(self.pending, self.reviewer, "Could not reach principal.")
+        reopen_institution(self.pending, self.reviewer)
+        approve_institution(self.pending, self.reviewer)
+
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, Institution.Status.APPROVED)
+        self.assertEqual(self.pending.review_note, "")
+        with institution_db_context(self.pending.pk):
+            owner = User.objects.get(institution_id=self.pending.pk)
+        self.assertTrue(owner.is_active)
+
+        login_resp = self.client.post(
+            reverse("accounts:login"),
+            {"username": "ada@pending.example", "password": "correct-horse-9"},
+        )
+        self.assertEqual(login_resp.status_code, 302)
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_cannot_reopen_pending_or_approved_institution(self):
+        with self.assertRaises(ApprovalError):
+            reopen_institution(self.pending, self.reviewer)
+
+        approve_institution(self.pending, self.reviewer)
+        with self.assertRaises(ApprovalError):
+            reopen_institution(self.pending, self.reviewer)
+
+    def test_reopen_endpoint_is_post_only_requires_platform_user_and_renders_button(self):
+        reject_institution(self.pending, self.reviewer, "Need accreditation proof.")
+        reopen_url = reverse("platform_admin:reopen_institution", args=[self.pending.pk])
+
+        # Anonymous user is redirected to platform login.
+        anon_resp = self.client.post(reopen_url)
+        self.assertEqual(anon_resp.status_code, 302)
+        self.assertIn(reverse("platform_admin:login"), anon_resp["Location"])
+
+        self.sign_in_reviewer()
+
+        # Rejected list renders the Re-open button.
+        list_resp = self.client.get(
+            f"{reverse('platform_admin:institution_list')}?status=rejected"
+        )
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, "Re-open for review")
+
+        # GET is refused (POST-only).
+        get_resp = self.client.get(reopen_url)
+        self.assertEqual(get_resp.status_code, 405)
+
+        # POST reopens and redirects to institution_list.
+        post_resp = self.client.post(reopen_url)
+        self.assertRedirects(post_resp, reverse("platform_admin:institution_list"))
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, Institution.Status.PENDING)
 
     def test_platform_login_renders_200_for_authenticated_school_user(self):
         from accounts.models import User

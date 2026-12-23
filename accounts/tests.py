@@ -120,6 +120,70 @@ class RegistrationFormTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("institution", response.context)
 
+    def test_registration_duplicate_rejected_email_points_to_support_without_leaking_note(self):
+        inst = register_institution(
+            school_name="Rejected School",
+            school_type=Institution.Type.PRIMARY,
+            owner_name="Ada Obi",
+            owner_email="ada@rejected.example",
+            owner_phone="",
+            password="correct-horse-9",
+        )
+        inst.status = Institution.Status.REJECTED
+        inst.review_note = "Secret internal review reason."
+        inst.save(update_fields=["status", "review_note"])
+
+        response = self.client.post(
+            reverse("accounts:register"),
+            {
+                "school_name": "Retry School",
+                "school_type": Institution.Type.PRIMARY,
+                "owner_name": "Ada Obi",
+                "owner_email": "ada@rejected.example",
+                "owner_phone": "",
+                "password1": "correct-horse-9",
+                "password2": "correct-horse-9",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "already exists")
+        self.assertContains(response, "was not approved")
+        self.assertContains(response, "contact AdminPilot support")
+        self.assertNotContains(response, "sign in instead")
+        self.assertNotContains(response, "Secret internal review reason.")
+
+    def test_registration_duplicate_approved_email_says_sign_in_instead(self):
+        inst = register_institution(
+            school_name="Approved School",
+            school_type=Institution.Type.PRIMARY,
+            owner_name="Ada Obi",
+            owner_email="ada@approved.example",
+            owner_phone="",
+            password="correct-horse-9",
+        )
+        inst.status = Institution.Status.APPROVED
+        inst.save(update_fields=["status"])
+
+        response = self.client.post(
+            reverse("accounts:register"),
+            {
+                "school_name": "Retry School",
+                "school_type": Institution.Type.PRIMARY,
+                "owner_name": "Ada Obi",
+                "owner_email": "ada@approved.example",
+                "owner_phone": "",
+                "password1": "correct-horse-9",
+                "password2": "correct-horse-9",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "sign in instead")
+
+    def test_register_page_links_to_support(self):
+        response = self.client.get(reverse("accounts:register"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, reverse("core:support"))
+
 
 class DerivedCodeTests(TestCase):
     def test_initials_of_first_three_words(self):
@@ -183,6 +247,36 @@ class LoginGateTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "was not approved")
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_rejected_owner_sees_escaped_review_note_on_login(self):
+        inst, email = self.owners[Institution.Status.REJECTED]
+        inst.review_note = "Missing <script>alert(1)</script> accreditation."
+        inst.save(update_fields=["review_note"])
+
+        response = self.client.post(
+            reverse("accounts:login"),
+            {"username": email, "password": "correct-horse-9"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "was not approved")
+        self.assertContains(
+            response,
+            "Missing &lt;script&gt;alert(1)&lt;/script&gt; accreditation.",
+        )
+        self.assertNotContains(response, "<script>alert(1)</script>")
+
+    def test_rejected_owner_wrong_password_does_not_reveal_review_note(self):
+        inst, email = self.owners[Institution.Status.REJECTED]
+        inst.review_note = "Sensitive rejection reason."
+        inst.save(update_fields=["review_note"])
+
+        response = self.client.post(
+            reverse("accounts:login"),
+            {"username": email, "password": "wrong-password-1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Sensitive rejection reason.")
+        self.assertNotContains(response, "was not approved")
 
     def test_suspended_owner_cannot_log_in(self):
         response = self._login(Institution.Status.SUSPENDED)

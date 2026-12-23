@@ -50,7 +50,12 @@ from .forms import (
     RejectInstitutionForm,
 )
 from .models import FeedbackSubmission, PlatformUser
-from .services import ApprovalError, approve_institution, reject_institution
+from .services import (
+    ApprovalError,
+    approve_institution,
+    reject_institution,
+    reopen_institution,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -449,6 +454,32 @@ class RejectInstitutionView(SuperAdminRequiredMixin, View):
             )
             messages.success(request, f"{institution.name} rejected.")
         return redirect("platform_admin:institution_list")
+
+
+class ReopenInstitutionView(SuperAdminRequiredMixin, View):
+    """POST `/platform/institutions/<id>/reopen/` — rejected → pending."""
+
+    def post(self, request, pk):
+        institution = get_object_or_404(Institution, pk=pk)
+        try:
+            reopen_institution(institution, reviewer=request.user)
+        except ApprovalError as error:
+            messages.error(request, str(error))
+        except DatabaseError:
+            logger.exception("Reopening institution %s failed", pk)
+            messages.error(
+                request, "Something went wrong reopening this school. Please retry."
+            )
+        else:
+            messages.success(
+                request,
+                f"{institution.name} moved back to Pending review. You can now approve or reject it.",
+            )
+        return redirect(
+            _safe_redirect_url(
+                request, request.POST.get("next"), "platform_admin:institution_list"
+            )
+        )
 
 
 class FeedbackListView(SuperAdminRequiredMixin, ListView):

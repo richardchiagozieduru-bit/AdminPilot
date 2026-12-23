@@ -110,3 +110,26 @@ def reject_institution(institution, reviewer, reason):
         update_fields=["status", "reviewed_by", "reviewed_at", "review_note", "updated_at"]
     )
     return institution
+
+
+@transaction.atomic
+def reopen_institution(institution, reviewer):
+    """rejected → pending. Leaves `users` and every tenant table untouched.
+
+    Preserves `review_note` so the reviewer can see the prior rejection reason
+    while re-evaluating; `approve_institution` clears it and
+    `reject_institution` replaces it.
+    """
+    institution = Institution.objects.select_for_update().get(pk=institution.pk)
+    if institution.status != Institution.Status.REJECTED:
+        raise ApprovalError(
+            f"{institution.name} cannot be reopened from {institution.get_status_display()} status."
+        )
+
+    institution.status = Institution.Status.PENDING
+    institution.reviewed_by = reviewer
+    institution.reviewed_at = timezone.now()
+    institution.save(
+        update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"]
+    )
+    return institution
