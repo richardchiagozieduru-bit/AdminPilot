@@ -134,6 +134,14 @@ class InstitutionLoginForm(AccessibleFormMixin, AuthenticationForm):
         widget=forms.EmailInput(attrs={"autofocus": True, "autocomplete": "email"}),
     )
 
+    blocked_institution = None
+
+    STATUS_HEADINGS = {
+        Institution.Status.PENDING: "Registration under review",
+        Institution.Status.REJECTED: "Registration not approved",
+        Institution.Status.SUSPENDED: "School account suspended",
+    }
+
     STATUS_MESSAGES = {
         Institution.Status.PENDING: (
             "Your school's registration is still under review. "
@@ -159,19 +167,32 @@ class InstitutionLoginForm(AccessibleFormMixin, AuthenticationForm):
 
         institution = user.institution
         if institution.status != Institution.Status.APPROVED:
-            reason = (institution.review_note or "").strip()
-            if institution.status == Institution.Status.REJECTED and reason:
+            base_message = self.STATUS_MESSAGES.get(
+                institution.status,
+                "Your school's account is not active. "
+                "Please contact AdminPilot support.",
+            )
+            reason = (
+                (institution.review_note or "").strip()
+                if institution.status == Institution.Status.REJECTED
+                else ""
+            )
+            self.blocked_institution = {
+                "status": institution.status,
+                "heading": self.STATUS_HEADINGS.get(
+                    institution.status, "School account not active"
+                ),
+                "message": base_message,
+                "reason": reason,
+            }
+            if reason:
                 message = (
                     f"Your school's registration was not approved. "
                     f"Reason: {reason} "
                     f"Please contact AdminPilot support if you think this is a mistake."
                 )
             else:
-                message = self.STATUS_MESSAGES.get(
-                    institution.status,
-                    "Your school's account is not active. "
-                    "Please contact AdminPilot support.",
-                )
+                message = base_message
             raise forms.ValidationError(
                 message,
                 code="institution_not_approved",

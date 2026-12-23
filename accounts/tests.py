@@ -240,12 +240,24 @@ class LoginGateTests(TestCase):
         response = self._login(Institution.Status.PENDING)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "still under review")
+        self.assertContains(response, "Registration under review")
+        self.assertNotContains(response, 'name="password"')
+        self.assertNotContains(response, "<form")
+        self.assertContains(response, reverse("core:support"))
+        self.assertContains(response, "Sign in with a different account")
+        self.assertContains(response, reverse("accounts:login"))
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_rejected_owner_cannot_log_in(self):
         response = self._login(Institution.Status.REJECTED)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "was not approved")
+        self.assertContains(response, "Registration not approved")
+        self.assertNotContains(response, 'name="password"')
+        self.assertNotContains(response, "<form")
+        self.assertContains(response, reverse("core:support"))
+        self.assertContains(response, "Sign in with a different account")
+        self.assertContains(response, reverse("accounts:login"))
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_rejected_owner_sees_escaped_review_note_on_login(self):
@@ -264,6 +276,8 @@ class LoginGateTests(TestCase):
             "Missing &lt;script&gt;alert(1)&lt;/script&gt; accreditation.",
         )
         self.assertNotContains(response, "<script>alert(1)</script>")
+        self.assertNotContains(response, "<form")
+        self.assertContains(response, reverse("core:support"))
 
     def test_rejected_owner_wrong_password_does_not_reveal_review_note(self):
         inst, email = self.owners[Institution.Status.REJECTED]
@@ -275,6 +289,7 @@ class LoginGateTests(TestCase):
             {"username": email, "password": "wrong-password-1"},
         )
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="password"')
         self.assertNotContains(response, "Sensitive rejection reason.")
         self.assertNotContains(response, "was not approved")
 
@@ -282,6 +297,12 @@ class LoginGateTests(TestCase):
         response = self._login(Institution.Status.SUSPENDED)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "suspended")
+        self.assertContains(response, "School account suspended")
+        self.assertNotContains(response, 'name="password"')
+        self.assertNotContains(response, "<form")
+        self.assertContains(response, reverse("core:support"))
+        self.assertContains(response, "Sign in with a different account")
+        self.assertContains(response, reverse("accounts:login"))
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_wrong_password_stays_generic(self):
