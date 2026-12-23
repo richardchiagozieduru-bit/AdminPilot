@@ -9,7 +9,7 @@ builds from core.permissions. Icons are attached inline per module URL name.
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}AdminPilot{% endblock %}</title>
 
   <!-- Google Fonts: Plus Jakarta Sans, Inter, Geist Mono -->
@@ -33,15 +33,17 @@ builds from core.permissions. Icons are attached inline per module URL name.
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="topnav">
-    <button type="button" class="topnav__menu-btn" id="mobile-nav-toggle"
-            aria-label="Toggle navigation menu" aria-controls="app-sidebar" aria-expanded="false"
-            onclick="toggleMobileNav()">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
-      </svg>
-    </button>
+    {% block topnav_menu_btn %}
+      <button type="button" class="topnav__menu-btn" id="mobile-nav-toggle"
+              aria-label="Toggle navigation menu" aria-controls="app-sidebar" aria-expanded="false"
+              onclick="toggleMobileNav()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+        </svg>
+      </button>
+    {% endblock %}
     <a class="topnav__brand" href="{% url 'core:dashboard' %}">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
         <path d="M6 12v5c3 3 9 3 12 0v-5"/>
       </svg>
@@ -76,85 +78,134 @@ builds from core.permissions. Icons are attached inline per module URL name.
         <button type="button" class="topnav__search-toggle" id="mobile-search-toggle"
                 aria-label="Toggle search" aria-controls="topnav-search" aria-expanded="false"
                 onclick="toggleMobileSearch()">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
           </svg>
         </button>
       {% endif %}
       <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle theme" onclick="toggleAdminPilotTheme()">
-        <svg id="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg id="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
         </svg>
-        <svg id="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+        <svg id="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;" aria-hidden="true">
           <circle cx="12" cy="12" r="4"/>
           <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
         </svg>
       </button>
 
-      <div class="topnav__user-badge">
-        <div class="topnav__user-avatar">{{ request.user.full_name|slice:":1"|upper }}</div>
-        <div>
-          <div class="topnav__user-name">{{ request.user.full_name }}</div>
-          <div class="topnav__user-role">{{ current_role }}</div>
+      <button type="button"
+              class="topnav__account-btn"
+              id="account-menu-btn"
+              popovertarget="account-menu"
+              popovertargetaction="toggle"
+              aria-controls="account-menu"
+              aria-expanded="false"
+              aria-label="Account menu">
+        <span class="topnav__user-avatar" aria-hidden="true">{{ request.user.full_name|slice:":1"|upper }}</span>
+        <span class="topnav__user-meta">
+          <span class="topnav__user-name">{{ request.user.full_name }}</span>
+          <span class="topnav__user-role">{{ current_role }}</span>
+        </span>
+        <svg class="topnav__account-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </button>
+      <div id="account-menu" class="account-menu" popover="auto">
+        <div class="account-menu__header">
+          <div class="account-menu__name">{{ request.user.full_name }}</div>
+          <div class="account-menu__role">{{ current_role }}{% if institution %} · {{ institution.name }}{% endif %}</div>
+        </div>
+        <div class="account-menu__actions">
+          <a href="{% url 'accounts:password_change' %}" class="account-menu__item">Change Password</a>
+          <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button type="submit" class="account-menu__item account-menu__item--danger">Sign out</button>
+          </form>
         </div>
       </div>
 
-      <a href="{% url 'accounts:password_change' %}" class="btn btn--secondary" style="padding: 0.35rem 0.75rem; font-size: var(--text-xs);">Password</a>
-
-      <form method="post" action="{% url 'accounts:logout' %}">
-        {% csrf_token %}
-        <button type="submit" class="btn btn--secondary" style="padding: 0.35rem 0.75rem; font-size: var(--text-xs);">Sign out</button>
-      </form>
+      <div class="topnav__desktop-actions">
+        <a href="{% url 'accounts:password_change' %}" class="btn btn--secondary" style="padding: 0.35rem 0.75rem; font-size: var(--text-xs);">Password</a>
+        <form method="post" action="{% url 'accounts:logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn--secondary" style="padding: 0.35rem 0.75rem; font-size: var(--text-xs);">Sign out</button>
+        </form>
+      </div>
     </div>
   </header>
 
   <div class="layout">
     {% block sidebar %}
       <nav class="sidebar" id="app-sidebar" aria-label="Modules">
+        <div class="sidebar__mobile-header">
+          <span class="sidebar__mobile-title">{{ institution.name|default:"Menu" }}</span>
+          <button type="button" class="sidebar__close-btn" id="mobile-nav-close" aria-label="Close navigation menu" onclick="closeMobileNav()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
         {% for module in nav_modules %}
           <a class="sidebar__link{% if request.resolver_match.view_name == module.url_name %} sidebar__link--active{% endif %}"
-             href="{% url module.url_name %}">
+             href="{% url module.url_name %}"{% if request.resolver_match.view_name == module.url_name %} aria-current="page"{% endif %}>
             {% if module.url_name == 'core:dashboard' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
             {% elif module.url_name == 'students:list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             {% elif module.url_name == 'parents:list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1"/><path d="M15.5 14.5a4 4 0 0 1 5.5 3.7V20"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1"/><path d="M15.5 14.5a4 4 0 0 1 5.5 3.7V20"/></svg>
             {% elif module.url_name == 'admissions:dashboard' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
             {% elif module.url_name == 'academic:class_list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M6 6h10M6 10h10"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M6 6h10M6 10h10"/></svg>
             {% elif module.url_name == 'billing:fee_structure_list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
             {% elif module.url_name == 'billing:payment_list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             {% elif module.url_name == 'reports:hub' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
             {% elif module.url_name == 'accounts:user_list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>
             {% elif module.url_name == 'core:institution_settings' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             {% elif module.url_name == 'academic:structure' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
             {% elif module.url_name == 'core:audit_log' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
             {% elif module.url_name == 'attendance:dashboard' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
             {% elif module.url_name == 'timetable:master' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="3" x2="21" y1="10" y2="10"/><line x1="9" x2="9" y1="4" y2="22"/><line x1="15" x2="15" y1="10" y2="22"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="3" x2="21" y1="10" y2="10"/><line x1="9" x2="9" y1="4" y2="22"/><line x1="15" x2="15" y1="10" y2="22"/></svg>
             {% elif module.url_name == 'staff:list' %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="7" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><circle cx="12" cy="13" r="2"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="7" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><circle cx="12" cy="13" r="2"/></svg>
             {% else %}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="12 6 12 12 16 14"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="12 6 12 12 16 14"/></svg>
             {% endif %}
             <span>{{ module.label }}</span>
           </a>
         {% endfor %}
         <a class="sidebar__link{% if request.resolver_match.view_name == 'core:feedback' %} sidebar__link--active{% endif %}"
-           href="{% url 'core:feedback' %}?from={{ request.path|urlencode }}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+           href="{% url 'core:feedback' %}?from={{ request.path|urlencode }}"{% if request.resolver_match.view_name == 'core:feedback' %} aria-current="page"{% endif %}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>Feedback &amp; Support</span>
         </a>
+        <div class="sidebar__mobile-account">
+          <div class="sidebar__account-meta">
+            <div class="sidebar__account-name">{{ request.user.full_name }}</div>
+            <div class="sidebar__account-role">{{ current_role }}</div>
+          </div>
+          <a href="{% url 'accounts:password_change' %}" class="sidebar__link">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>Change Password</span>
+          </a>
+          <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button type="submit" class="sidebar__link sidebar__link--logout">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+              <span>Sign out</span>
+            </button>
+          </form>
+        </div>
       </nav>
     {% endblock %}
     <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="closeMobileNav()"></div>
@@ -196,28 +247,59 @@ builds from core.permissions. Icons are attached inline per module URL name.
       updateThemeIcons();
     }
 
-    function closeMobileNav() {
+    function closeMobileNav(restoreFocus) {
       var sidebar = document.getElementById('app-sidebar');
       var backdrop = document.getElementById('sidebar-backdrop');
       var toggle = document.getElementById('mobile-nav-toggle');
-      if (sidebar) sidebar.classList.remove('is-open');
+      var mainEl = document.getElementById('main');
+      var wasOpen = sidebar && sidebar.classList.contains('is-open');
+      if (sidebar) {
+        sidebar.classList.remove('is-open');
+        sidebar.removeAttribute('aria-modal');
+        sidebar.removeAttribute('role');
+      }
       if (backdrop) backdrop.classList.remove('is-open');
       if (toggle) toggle.setAttribute('aria-expanded', 'false');
+      if (mainEl) mainEl.inert = false;
+      if (restoreFocus !== false && wasOpen && toggle && window.innerWidth <= 960) {
+        toggle.focus();
+      }
     }
 
     function toggleMobileNav() {
       var sidebar = document.getElementById('app-sidebar');
       var backdrop = document.getElementById('sidebar-backdrop');
       var toggle = document.getElementById('mobile-nav-toggle');
+      var closeBtn = document.getElementById('mobile-nav-close');
+      var mainEl = document.getElementById('main');
       if (!sidebar) return;
       var willOpen = !sidebar.classList.contains('is-open');
       if (willOpen) {
         closeMobileSearch();
+        closeAccountMenuFallback();
         sidebar.classList.add('is-open');
+        sidebar.setAttribute('role', 'dialog');
+        sidebar.setAttribute('aria-modal', 'true');
         if (backdrop) backdrop.classList.add('is-open');
         if (toggle) toggle.setAttribute('aria-expanded', 'true');
+        if (mainEl) mainEl.inert = true;
+        if (closeBtn) closeBtn.focus();
       } else {
-        closeMobileNav();
+        closeMobileNav(true);
+      }
+    }
+
+    function closeAccountMenuFallback() {
+      var menu = document.getElementById('account-menu');
+      var btn = document.getElementById('account-menu-btn');
+      if (!menu) return;
+      if (Object.hasOwn(HTMLElement.prototype, 'popover')) {
+        try {
+          if (menu.matches(':popover-open')) menu.hidePopover();
+        } catch (err) {}
+      } else {
+        menu.classList.remove('is-open');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
       }
     }
 
@@ -234,7 +316,8 @@ builds from core.permissions. Icons are attached inline per module URL name.
       if (!searchBox) return;
       var willOpen = !searchBox.classList.contains('is-open');
       if (willOpen) {
-        closeMobileNav();
+        closeMobileNav(false);
+        closeAccountMenuFallback();
         searchBox.classList.add('is-open');
         if (searchBtn) searchBtn.setAttribute('aria-expanded', 'true');
         var input = searchBox.querySelector('.topnav__search-input');
@@ -251,23 +334,60 @@ builds from core.permissions. Icons are attached inline per module URL name.
         var searchInput = document.querySelector('.topnav__search-input');
         if (searchInput) searchInput.focus();
       } else if (e.key === 'Escape') {
-        closeMobileNav();
+        closeMobileNav(true);
         closeMobileSearch();
+        if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+          closeAccountMenuFallback();
+        }
       }
     });
 
     window.addEventListener('resize', function() {
       if (window.innerWidth > 960) {
-        closeMobileNav();
+        closeMobileNav(false);
         closeMobileSearch();
       }
     });
 
     document.addEventListener('DOMContentLoaded', function() {
       updateThemeIcons();
+
       var links = document.querySelectorAll('#app-sidebar .sidebar__link');
       links.forEach(function(link) {
-        link.addEventListener('click', closeMobileNav);
+        link.addEventListener('click', function() { closeMobileNav(false); });
+      });
+
+      // Keep account menu popover aria-expanded in sync (with non-Popover fallback)
+      var accountBtn = document.getElementById('account-menu-btn');
+      var accountMenu = document.getElementById('account-menu');
+      if (accountBtn && accountMenu) {
+        if (Object.hasOwn(HTMLElement.prototype, 'popover')) {
+          accountMenu.addEventListener('toggle', function(e) {
+            accountBtn.setAttribute('aria-expanded', e.newState === 'open' ? 'true' : 'false');
+          });
+        } else {
+          accountBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            var isOpen = accountMenu.classList.toggle('is-open');
+            accountBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+          });
+          document.addEventListener('click', function(e) {
+            if (!accountMenu.contains(e.target) && !accountBtn.contains(e.target)) {
+              accountMenu.classList.remove('is-open');
+              accountBtn.setAttribute('aria-expanded', 'false');
+            }
+          });
+        }
+      }
+
+      // Ensure scrollable table wrappers are keyboard-accessible regions
+      var tableWraps = document.querySelectorAll('.table-wrap');
+      tableWraps.forEach(function(wrap) {
+        if (!wrap.hasAttribute('tabindex')) wrap.setAttribute('tabindex', '0');
+        if (!wrap.hasAttribute('role')) wrap.setAttribute('role', 'region');
+        if (!wrap.hasAttribute('aria-label') && !wrap.hasAttribute('aria-labelledby')) {
+          wrap.setAttribute('aria-label', 'Scrollable data table');
+        }
       });
     });
     updateThemeIcons();

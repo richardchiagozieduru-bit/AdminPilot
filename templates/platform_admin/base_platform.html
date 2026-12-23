@@ -11,7 +11,7 @@ page rendering institution nav code — the exact code path CR-004 removes.
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}AdminPilot Platform{% endblock %}</title>
   <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
@@ -19,15 +19,15 @@ page rendering institution nav code — the exact code path CR-004 removes.
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
 
-  <header class="topnav">
+  <header class="topnav topnav--platform">
     <a class="topnav__brand" href="{% url 'platform_admin:institution_list' %}">AdminPilot</a>
     <span class="topnav__institution">Platform administration</span>
-    <nav aria-label="Platform navigation" style="display:flex; gap: var(--space-3); margin-left: var(--space-4);">
+    <nav class="topnav__platform-nav" aria-label="Platform navigation">
       <a href="{% url 'platform_admin:institution_list' %}" class="btn btn--secondary" style="padding: 0.3rem 0.75rem; font-size: var(--text-xs);">Institutions</a>
       <a href="{% url 'platform_admin:feedback_list' %}" class="btn btn--secondary" style="padding: 0.3rem 0.75rem; font-size: var(--text-xs);">Feedback</a>
     </nav>
     <div class="topnav__user">
-      <span>{{ request.user.email }}</span>
+      <span class="topnav__platform-email">{{ request.user.email }}</span>
       <form method="post" action="{% url 'platform_admin:logout' %}">
         {% csrf_token %}
         <button type="submit" class="btn btn--link" style="color: inherit;">Sign out</button>
