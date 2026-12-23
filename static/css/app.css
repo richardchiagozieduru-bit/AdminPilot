@@ -412,7 +412,6 @@ a:hover {
   background: var(--color-sidebar-active-bg) !important;
   color: var(--color-sidebar-active) !important;
   font-weight: var(--weight-semibold);
-  box-shadow: inset 3px 0 0 var(--color-sidebar-active);
 }
 .sidebar__link--active svg,
 .sidebar__link[aria-current="page"] svg {
