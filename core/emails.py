@@ -183,3 +183,50 @@ def send_verification_code_email(
         },
     )
     return _send_safe(subject=cfg["subject"], body=body, recipients=[email])
+
+
+def send_institution_suspended_email(institution, reason, request=None):
+    if not institution.email:
+        return False
+    context = {
+        "institution": institution,
+        "reason": reason,
+        "support_url": _build_absolute_url(request, reverse("core:support")),
+    }
+    body = render_to_string("emails/institution_suspended.txt", context)
+    return _send_safe(
+        subject=f"Your AdminPilot account for {institution.name} has been suspended",
+        body=body,
+        recipients=[institution.email],
+    )
+
+
+def send_institution_unsuspended_email(institution, request=None):
+    if not institution.email:
+        return False
+    context = {
+        "institution": institution,
+        "login_url": _build_absolute_url(request, reverse("accounts:login")),
+    }
+    body = render_to_string("emails/institution_unsuspended.txt", context)
+    return _send_safe(
+        subject=f"Your AdminPilot account for {institution.name} has been restored",
+        body=body,
+        recipients=[institution.email],
+    )
+
+
+def send_institution_deleted_email(*, school_name, school_code, recipient_email, owner_name):
+    if not recipient_email:
+        return False
+    context = {
+        "school_name": school_name,
+        "school_code": school_code,
+        "owner_name": owner_name or school_name,
+    }
+    body = render_to_string("emails/institution_deleted.txt", context)
+    return _send_safe(
+        subject=f"Confirmation: {school_name} has been permanently deleted from AdminPilot",
+        body=body,
+        recipients=[recipient_email],
+    )

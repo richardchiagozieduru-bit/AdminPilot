@@ -1,0 +1,13 @@
+Hello {{ institution.name }},
+
+Your school's AdminPilot account ({{ institution.code }}) has been temporarily suspended by our platform team.
+
+Reason:
+{{ reason }}
+
+While suspended, users in your school cannot sign in, and all of your school's records remain safely preserved.
+
+If you believe this is a mistake or need help restoring access, please reach out to AdminPilot support:
+{{ support_url }}
+
+— AdminPilot

@@ -7,6 +7,8 @@ import logging
 import zoneinfo
 
 from django.contrib import messages
+from django.contrib.auth import logout
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, transaction
 from django.shortcuts import redirect
 from django.urls import reverse_lazy
@@ -16,8 +18,14 @@ from django.views.generic import FormView, ListView, TemplateView, UpdateView
 from academic.forms import SessionForm, SetupClassesForm, TermForm
 from academic.models import Class, ClassStatus, Session, Term
 from academic.services import create_classes, create_first_session_and_term
-from core.emails import send_feedback_superadmin_alert
-from core.forms import FeedbackForm, InstitutionSettingsForm, PublicSupportForm
+from core.deletion import delete_institution_permanently
+from core.emails import send_feedback_superadmin_alert, send_institution_deleted_email
+from core.forms import (
+    DeleteInstitutionForm,
+    FeedbackForm,
+    InstitutionSettingsForm,
+    PublicSupportForm,
+)
 from core.mixins import (
     InstitutionUserRequiredMixin,
     RoleRequiredMixin,
@@ -473,6 +481,53 @@ class InstitutionSettingsView(RoleRequiredMixin, UpdateView):
             "Institution settings saved." if changed else "No changes to save.",
         )
         return response
+
+
+class InstitutionDeleteView(RoleRequiredMixin, FormView):
+    """`/settings/institution/delete/` — Owner permanently closes & deletes school."""
+
+    template_name = "core/institution_delete.html"
+    form_class = DeleteInstitutionForm
+    module = "institution_settings"
+    module_action = "manage"
+
+    def check_access(self, request):
+        blocked = super().check_access(request)
+        if blocked is not None:
+            return blocked
+        if not request.user.is_owner:
+            raise PermissionDenied("Only the school Owner can delete this school.")
+        self.institution = Institution.objects.get(pk=request.institution_id)
+        return None
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["institution"] = self.institution
+        kwargs["user"] = self.request.user
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["institution"] = self.institution
+        return context
+
+    def form_valid(self, form):
+        summary = delete_institution_permanently(
+            institution=self.institution,
+            actor=self.request.user,
+        )
+        logout(self.request)
+        send_institution_deleted_email(
+            school_name=summary["school_name"],
+            school_code=summary["school_code"],
+            recipient_email=summary["owner_email"],
+            owner_name=summary["owner_name"],
+        )
+        messages.success(
+            self.request,
+            f'{summary["school_name"]} and all associated records have been permanently deleted.',
+        )
+        return redirect("accounts:login")
 
 
 class AuditLogView(RoleRequiredMixin, TenantScopedQuerysetMixin, ListView):

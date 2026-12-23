@@ -240,3 +240,43 @@ def create_direct_staff_user(
         )
 
     return user
+
+
+@transaction.atomic
+def delete_staff_user(*, user, actor, ip_address=None):
+    """Permanently delete a non-Owner staff account while preserving school records.
+
+    Every FK referencing accounts.User across the schema uses on_delete=SET_NULL,
+    so receipts, payments, attendance, and audit logs survive with their actor
+    cleared while the staff member's email address is freed.
+    """
+    from core.models import EmailVerificationCode
+
+    if user.institution_id != actor.institution_id:
+        raise ValidationError("You can only delete users within your own school.")
+    if user.is_owner:
+        raise ValidationError("The Owner account cannot be deleted here.")
+    if user.pk == actor.pk:
+        raise ValidationError("You cannot delete your own account.")
+
+    inst_id = user.institution_id
+    user_pk = user.pk
+    full_name = user.full_name
+    email = user.email
+    role = user.role
+
+    with institution_db_context(inst_id):
+        if email:
+            EmailVerificationCode.objects.filter(email__iexact=email).delete()
+        user.delete()
+        write_audit_log(
+            institution_id=inst_id,
+            actor=actor,
+            action="user.deleted",
+            summary=f"Deleted staff account {full_name} ({email})",
+            target_type="User",
+            target_id=str(user_pk),
+            detail={"email": email, "role": role},
+            ip_address=ip_address,
+        )
+    return {"full_name": full_name, "email": email, "role": role}

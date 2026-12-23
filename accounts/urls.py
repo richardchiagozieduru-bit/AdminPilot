@@ -79,6 +79,11 @@ urlpatterns = [
         name="user_edit",
     ),
     path(
+        "settings/users/<int:pk>/delete/",
+        views.UserDeleteView.as_view(),
+        name="user_delete",
+    ),
+    path(
         "settings/users/accept/<uidb64>/<token>/",
         views.UserAcceptInviteView.as_view(),
         name="user_accept_invite",

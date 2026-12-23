@@ -28,6 +28,8 @@ from django.views.generic import FormView, ListView, TemplateView, View
 from core.emails import (
     send_institution_approved_email,
     send_institution_rejected_email,
+    send_institution_suspended_email,
+    send_institution_unsuspended_email,
     send_verification_code_email,
 )
 from core.models import EmailVerificationCode, Institution
@@ -55,6 +57,8 @@ from .services import (
     approve_institution,
     reject_institution,
     reopen_institution,
+    suspend_institution,
+    unsuspend_institution,
 )
 
 logger = logging.getLogger(__name__)
@@ -480,6 +484,65 @@ class ReopenInstitutionView(SuperAdminRequiredMixin, View):
                 request, request.POST.get("next"), "platform_admin:institution_list"
             )
         )
+
+
+class SuspendInstitutionView(SuperAdminRequiredMixin, View):
+    """POST `/platform/institutions/<id>/suspend/` — approved → suspended."""
+
+    def post(self, request, pk):
+        institution = get_object_or_404(Institution, pk=pk)
+        form = RejectInstitutionForm(request.POST)
+        if not form.is_valid():
+            messages.error(request, "A reason is required to suspend a school account.")
+            return redirect(f"{reverse('platform_admin:institution_list')}?status=approved")
+
+        try:
+            suspend_institution(
+                institution,
+                reviewer=request.user,
+                reason=form.cleaned_data["reason"],
+            )
+        except ApprovalError as error:
+            messages.error(request, str(error))
+        except DatabaseError:
+            logger.exception("Suspending institution %s failed", pk)
+            messages.error(
+                request, "Something went wrong suspending this school. Please retry."
+            )
+        else:
+            send_institution_suspended_email(
+                institution,
+                reason=form.cleaned_data["reason"],
+                request=request,
+            )
+            messages.success(
+                request,
+                f"{institution.name} suspended. All users are locked out until restored.",
+            )
+        return redirect(f"{reverse('platform_admin:institution_list')}?status=suspended")
+
+
+class UnsuspendInstitutionView(SuperAdminRequiredMixin, View):
+    """POST `/platform/institutions/<id>/unsuspend/` — suspended → approved."""
+
+    def post(self, request, pk):
+        institution = get_object_or_404(Institution, pk=pk)
+        try:
+            unsuspend_institution(institution, reviewer=request.user)
+        except ApprovalError as error:
+            messages.error(request, str(error))
+        except DatabaseError:
+            logger.exception("Unsuspending institution %s failed", pk)
+            messages.error(
+                request, "Something went wrong restoring this school. Please retry."
+            )
+        else:
+            send_institution_unsuspended_email(institution, request=request)
+            messages.success(
+                request,
+                f"{institution.name} restored. Users can sign in again.",
+            )
+        return redirect(f"{reverse('platform_admin:institution_list')}?status=approved")
 
 
 class FeedbackListView(SuperAdminRequiredMixin, ListView):

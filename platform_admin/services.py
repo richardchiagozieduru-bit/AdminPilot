@@ -133,3 +133,44 @@ def reopen_institution(institution, reviewer):
         update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"]
     )
     return institution
+
+
+@transaction.atomic
+def suspend_institution(institution, reviewer, reason):
+    """approved → suspended. Zero writes or reads on any tenant table."""
+    if not reason or not reason.strip():
+        raise ApprovalError("A suspension reason is required.")
+
+    institution = Institution.objects.select_for_update().get(pk=institution.pk)
+    if institution.status != Institution.Status.APPROVED:
+        raise ApprovalError(
+            f"{institution.name} cannot be suspended from {institution.get_status_display()} status."
+        )
+
+    institution.status = Institution.Status.SUSPENDED
+    institution.reviewed_by = reviewer
+    institution.reviewed_at = timezone.now()
+    institution.review_note = reason.strip()
+    institution.save(
+        update_fields=["status", "reviewed_by", "reviewed_at", "review_note", "updated_at"]
+    )
+    return institution
+
+
+@transaction.atomic
+def unsuspend_institution(institution, reviewer):
+    """suspended → approved. Zero writes or reads on any tenant table."""
+    institution = Institution.objects.select_for_update().get(pk=institution.pk)
+    if institution.status != Institution.Status.SUSPENDED:
+        raise ApprovalError(
+            f"{institution.name} cannot be restored from {institution.get_status_display()} status."
+        )
+
+    institution.status = Institution.Status.APPROVED
+    institution.reviewed_by = reviewer
+    institution.reviewed_at = timezone.now()
+    institution.review_note = ""
+    institution.save(
+        update_fields=["status", "reviewed_by", "reviewed_at", "review_note", "updated_at"]
+    )
+    return institution

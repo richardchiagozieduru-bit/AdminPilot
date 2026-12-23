@@ -249,6 +249,48 @@ class FeedbackForm(AccessibleFormMixin, forms.Form):
         widget=forms.HiddenInput(),
     )
 
+
+class DeleteInstitutionForm(AccessibleForm):
+    """Strong confirmation form for permanent Owner self-deletion."""
+
+    confirm_backup = forms.BooleanField(
+        required=True,
+        label=(
+            "I have downloaded my school backup and understand that all records "
+            "will be permanently erased from the database."
+        ),
+    )
+    school_name_confirm = forms.CharField(
+        label="Type the exact school name to confirm",
+        max_length=255,
+    )
+    password = forms.CharField(
+        label="Your Owner password",
+        widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}),
+    )
+
+    def __init__(self, *args, institution, user, **kwargs):
+        self.institution = institution
+        self.user = user
+        super().__init__(*args, **kwargs)
+        self.fields["school_name_confirm"].help_text = (
+            f'Type "{institution.name}" exactly as shown.'
+        )
+
+    def clean_school_name_confirm(self):
+        value = (self.cleaned_data.get("school_name_confirm") or "").strip()
+        if value != self.institution.name:
+            raise forms.ValidationError(
+                f'School name does not match "{self.institution.name}".'
+            )
+        return value
+
+    def clean_password(self):
+        password = self.cleaned_data.get("password") or ""
+        if not self.user.check_password(password):
+            raise forms.ValidationError("Incorrect password.")
+        return password
+
     def clean_subject(self):
         value = (self.cleaned_data.get("subject") or "").strip()
         if not value:

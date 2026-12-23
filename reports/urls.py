@@ -67,6 +67,7 @@ urlpatterns = [
         name="fee_intelligence_export",
     ),
     # Data Export (Owner only)
+    path("export/archive/", views.FullArchiveExportView.as_view(), name="export_archive"),
     path("export/students/", views.StudentExportView.as_view(), name="export_students"),
     path("export/payments/", views.PaymentExportView.as_view(), name="export_payments"),
 ]

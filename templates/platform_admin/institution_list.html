@@ -61,6 +61,8 @@ never queries those tables, not because this template omits them.
                   <span class="badge badge--warning">Pending</span>
                 {% elif institution.status == 'rejected' %}
                   <span class="badge badge--danger">Rejected</span>
+                {% elif institution.status == 'suspended' %}
+                  <span class="badge badge--danger">Suspended</span>
                 {% else %}
                   <span class="badge badge--muted">{{ institution.get_status_display }}</span>
                 {% endif %}
@@ -109,6 +111,30 @@ never queries those tables, not because this template omits them.
                         style="display:inline;">
                     {% csrf_token %}
                     <button type="submit" class="btn btn--secondary">Re-open for review</button>
+                  </form>
+                {% elif institution.status == 'approved' %}
+                  <details style="display:inline-block;">
+                    <summary class="btn btn--secondary" style="display:inline-block;">Suspend</summary>
+                    <form method="post"
+                          action="{% url 'platform_admin:suspend_institution' institution.pk %}"
+                          class="form" style="margin-top: var(--space-3);">
+                      {% csrf_token %}
+                      <label class="field__label" for="suspend_reason_{{ institution.pk }}">
+                        Reason <span class="field__required" aria-hidden="true">*</span>
+                        <span class="visually-hidden">(required)</span>
+                      </label>
+                      <textarea id="suspend_reason_{{ institution.pk }}" name="reason" rows="3" required
+                                maxlength="1000"></textarea>
+                      <p class="field__help">Shown to the school. Data stays preserved.</p>
+                      <button type="submit" class="btn btn--danger">Confirm suspension</button>
+                    </form>
+                  </details>
+                {% elif institution.status == 'suspended' %}
+                  <form method="post"
+                        action="{% url 'platform_admin:unsuspend_institution' institution.pk %}"
+                        style="display:inline;">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn--primary">Restore access</button>
                   </form>
                 {% endif %}
               </td>

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}Delete School Account · AdminPilot{% endblock %}
+
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Delete School Account</h1>
+      <p class="page-header__sub">
+        Permanently delete <strong>{{ institution.name }}</strong> ({{ institution.code }}) and all school data.
+      </p>
+    </div>
+    <div class="quick-actions">
+      <a class="btn btn--secondary" href="{% url 'core:institution_settings' %}">← Back to Settings</a>
+    </div>
+  </div>
+
+  <div class="card" style="border-color: var(--color-danger-border, #fecaca); background: var(--color-danger-bg, #fef2f2);">
+    <h2 class="card__title" style="color: var(--color-danger-text, #991b1b);">Step 1: Download Your Backup First</h2>
+    <p style="color: var(--color-danger-text, #991b1b); font-size: var(--text-sm);">
+      Once you confirm deletion, every record belonging to <strong>{{ institution.name }}</strong> — students, parents, fee structures, payments, receipts, attendance, staff, timetables, admissions, audit logs, and user logins — will be <strong>permanently erased from the database</strong>. This action cannot be undone.
+    </p>
+    <div class="quick-actions" style="margin-top: var(--space-3);">
+      <a class="btn btn--secondary" href="{% url 'reports:export_archive' %}">Download Full School Archive (.zip)</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card__title">Step 2: Confirm Permanent Deletion</h2>
+    {% include "includes/form_errors.html" %}
+    <form method="post" class="form" novalidate>
+      {% csrf_token %}
+      {% for field in form %}
+        {% include "includes/field.html" %}
+      {% endfor %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn--danger">Permanently Delete School</button>
+        <a class="btn btn--secondary" href="{% url 'core:institution_settings' %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

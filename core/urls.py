@@ -22,6 +22,11 @@ urlpatterns = [
         views.InstitutionSettingsView.as_view(),
         name="institution_settings",
     ),
+    path(
+        "settings/institution/delete/",
+        views.InstitutionDeleteView.as_view(),
+        name="institution_delete",
+    ),
     path("settings/audit-log/", views.AuditLogView.as_view(), name="audit_log"),
     path("feedback/", views.FeedbackView.as_view(), name="feedback"),
     path("support/", views.PublicSupportView.as_view(), name="support"),

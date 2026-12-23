@@ -1,0 +1,9 @@
+Hello {{ owner_name }},
+
+This email confirms that your AdminPilot school account for {{ school_name }} ({{ school_code }}) and all associated records were permanently deleted from our database as requested.
+
+The email addresses previously linked to this school are now free if you ever decide to register a new school in the future.
+
+If you did not authorize this deletion, please contact AdminPilot support immediately.
+
+— AdminPilot

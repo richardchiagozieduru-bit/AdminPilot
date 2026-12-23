@@ -504,3 +504,74 @@ class PlatformNotificationResetAndFeedbackTests(PlatformIsolationTestCase):
         )
         forbidden = self.client.get(reverse("platform_admin:feedback_list"))
         self.assertEqual(forbidden.status_code, 403)
+
+
+class SuspendUnsuspendTests(PlatformIsolationTestCase):
+    def test_suspend_and_unsuspend_zero_tenant_queries_and_lockout(self):
+        approve_institution(self.pending, self.reviewer)
+
+        # School Owner signs in while approved
+        self.client.post(
+            reverse("accounts:login"),
+            {"username": "ada@pending.example", "password": "correct-horse-9"},
+        )
+        self.assertIn("_auth_user_id", self.client.session)
+
+        # Super Admin suspends in a separate client session (requires reason)
+        admin_client = self.client_class()
+        self.assertTrue(
+            admin_client.login(
+                username="reviewer@adminpilot.test", password="correct-horse-9"
+            )
+        )
+        mail.outbox.clear()
+        with CaptureQueriesContext(connection) as captured:
+            resp = admin_client.post(
+                reverse("platform_admin:suspend_institution", args=[self.pending.pk]),
+                {"reason": "Overdue subscription invoice."},
+            )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(tenant_tables_in(captured.captured_queries), set())
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, Institution.Status.SUSPENDED)
+        self.assertEqual(self.pending.review_note, "Overdue subscription invoice.")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Overdue subscription invoice.", mail.outbox[0].body)
+
+        # Already-signed-in Owner is immediately logged out on next request
+        locked_resp = self.client.get(reverse("core:dashboard"))
+        self.assertRedirects(locked_resp, reverse("accounts:login"))
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+        # Unsuspend restores access cleanly with zero tenant table queries
+        mail.outbox.clear()
+        with CaptureQueriesContext(connection) as captured_restore:
+            restore_resp = admin_client.post(
+                reverse("platform_admin:unsuspend_institution", args=[self.pending.pk])
+            )
+        self.assertEqual(restore_resp.status_code, 302)
+        self.assertEqual(tenant_tables_in(captured_restore.captured_queries), set())
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, Institution.Status.APPROVED)
+        self.assertEqual(self.pending.review_note, "")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("reinstated", mail.outbox[0].body.lower())
+
+        # Owner can sign back in
+        login_again = self.client.post(
+            reverse("accounts:login"),
+            {"username": "ada@pending.example", "password": "correct-horse-9"},
+        )
+        self.assertEqual(login_again.status_code, 302)
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_suspend_requires_reason(self):
+        approve_institution(self.pending, self.reviewer)
+        self.sign_in_reviewer()
+        resp = self.client.post(
+            reverse("platform_admin:suspend_institution", args=[self.pending.pk]),
+            {"reason": "   "},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, Institution.Status.APPROVED)

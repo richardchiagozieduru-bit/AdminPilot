@@ -47,4 +47,15 @@ that receipts already carry the code will understand why it cannot move.
       </div>
     </form>
   </div>
+
+  <div class="card" style="border-color: var(--color-danger-border, #fecaca); background: var(--color-danger-bg, #fef2f2);">
+    <h2 class="card__title" style="color: var(--color-danger-text, #991b1b);">Danger Zone — Backup &amp; Delete School</h2>
+    <p style="font-size: var(--text-sm); color: var(--color-danger-text, #991b1b);">
+      Download a complete archive of your school's records anytime, or permanently delete this school account and all associated data from our database.
+    </p>
+    <div class="quick-actions" style="margin-top: var(--space-3);">
+      <a class="btn btn--secondary" href="{% url 'reports:export_archive' %}">Download Full School Archive (.zip)</a>
+      <a class="btn btn--danger" href="{% url 'core:institution_delete' %}">Delete School Account</a>
+    </div>
+  </div>
 {% endblock %}

@@ -58,6 +58,7 @@ Reports Hub (docs/03_Views_and_Endpoints.md: /reports/).
       <h2 class="card__title">Data Export (Owner Only)</h2>
       <p>Download full CSV exports of institution records for offline backup or external reporting.</p>
       <div class="quick-actions" style="margin-top:var(--space-3);">
+        <a class="btn btn--primary" href="{% url 'reports:export_archive' %}">Download Full School Archive (.zip)</a>
         <a class="btn btn--secondary" href="{% url 'reports:export_students' %}">Export Full Student Roster (CSV)</a>
         <a class="btn btn--secondary" href="{% url 'reports:export_payments' %}">Export Full Payment History (CSV)</a>
       </div>

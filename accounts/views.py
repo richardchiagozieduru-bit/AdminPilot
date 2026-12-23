@@ -56,6 +56,7 @@ from .models import User
 from .services import (
     activate_invited_user,
     create_direct_staff_user,
+    delete_staff_user,
     invite_user,
     register_institution,
     update_user_role_and_status,
@@ -681,6 +682,41 @@ class UserUpdateView(RoleRequiredMixin, FormView):
             logger.exception("Failed to update user")
             form.add_error(None, "Something went wrong updating the user.")
             return self.form_invalid(form)
+
+
+class UserDeleteView(RoleRequiredMixin, View):
+    """POST `/settings/users/<id>/delete/` — Owner deletes a non-Owner staff user."""
+
+    module = "users"
+    module_action = "manage"
+
+    def post(self, request, pk):
+        target_user = get_object_or_404(
+            User.objects.filter(institution_id=request.institution_id),
+            pk=pk,
+        )
+        if target_user.is_owner or target_user.pk == request.user.pk:
+            raise PermissionDenied("This account cannot be deleted here.")
+        try:
+            info = delete_staff_user(
+                user=target_user,
+                actor=request.user,
+                ip_address=request.META.get("REMOTE_ADDR"),
+            )
+        except ValidationError as exc:
+            messages.error(request, exc.message if hasattr(exc, "message") else str(exc))
+            return redirect("accounts:user_edit", pk=pk)
+        except DatabaseError:
+            logger.exception("Failed to delete staff user %s", pk)
+            messages.error(request, "Something went wrong deleting this staff account.")
+            return redirect("accounts:user_edit", pk=pk)
+
+        messages.success(
+            request,
+            f'Deleted staff account {info["full_name"]} ({info["email"]}). '
+            "Past receipts, payments, and audit logs have been preserved, and the email is now free.",
+        )
+        return redirect("accounts:user_list")
 
 
 class DirectTeacherCreateView(RoleRequiredMixin, FormView):

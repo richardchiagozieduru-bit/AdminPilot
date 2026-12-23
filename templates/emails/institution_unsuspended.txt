@@ -1,0 +1,8 @@
+Hello {{ institution.name }},
+
+Good news — your school's AdminPilot account ({{ institution.code }}) has been reinstated and is active again.
+
+You and your staff can sign in right away:
+{{ login_url }}
+
+— AdminPilot

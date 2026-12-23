@@ -304,6 +304,28 @@ class PaymentExportView(RoleRequiredMixin, View):
         )
 
 
+class FullArchiveExportView(RoleRequiredMixin, View):
+    """`/export/archive/` — Full school .zip backup export (Owner only)."""
+
+    module = "data_export"
+    module_action = "manage"
+
+    def get(self, request, *args, **kwargs):
+        from reports.archive import generate_full_school_archive_zip
+
+        write_audit_log(
+            institution_id=request.institution_id,
+            actor=request.user,
+            action="data.exported",
+            summary="Exported full school archive (.zip)",
+            target_type="DataExport",
+            target_id=str(request.institution_id),
+            detail={"type": "full_archive_zip"},
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+        return generate_full_school_archive_zip(request.institution_id)
+
+
 # --------------------------------------------------------------------------- #
 # Fee Intelligence & Payment Analytics
 # --------------------------------------------------------------------------- #
